@@ -1,4 +1,5 @@
 use super::*;
+use crate::grammar::items::MODULE_ITEM_OR_ATTR_RECOVERY;
 use crate::grammar::paths::{path, PATH_SEGMENT_TS};
 
 pub(super) const STMT_TS: TokenSet = TokenSet::new(&[
@@ -261,7 +262,7 @@ fn block_stmt(p: &mut Parser, m: Marker) {
         if p.at_ts(TYPE_TS) {
             var_decl(p, m);
         } else if p.at_ts(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW])) {
-            parameter_decl(p, m);
+            parameter_decl(p, m, MODULE_ITEM_OR_ATTR_RECOVERY);
         } else {
             stmt(p, m, BLOCK_STMT_TS, BLOCK_RECOVER)
         }

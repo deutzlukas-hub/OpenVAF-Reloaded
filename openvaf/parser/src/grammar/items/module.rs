@@ -17,7 +17,7 @@ const MODULE_ITEM_RECOVERY: TokenSet = DIRECTION_TS.union(TokenSet::new(&[
     ENDMODULE_KW,
     EOF,
 ]));
-pub(super) const MODULE_ITEM_OR_ATTR_RECOVERY: TokenSet =
+pub(crate) const MODULE_ITEM_OR_ATTR_RECOVERY: TokenSet =
     MODULE_ITEM_RECOVERY.union(TokenSet::unique(T!["(*"]));
 
 pub(crate) fn module(p: &mut Parser, m: Marker) {
@@ -166,7 +166,7 @@ fn module_items(p: &mut Parser) {
                 net_decl::<false>(p, m);
             }
             PARAMETER_KW | LOCALPARAM_KW => {
-                parameter_decl(p, m);
+                parameter_decl(p, m, MODULE_ITEM_OR_ATTR_RECOVERY);
             }
             ALIASPARAM_KW => {
                 alias_parameter_decl(p, m);
@@ -268,7 +268,7 @@ fn func_decl(p: &mut Parser, m: Marker) {
         if p.at_ts(TYPE_TS) {
             var_decl(p, m)
         } else if p.at_ts(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW])) {
-            parameter_decl(p, m)
+            parameter_decl(p, m, MODULE_ITEM_OR_ATTR_RECOVERY)
         } else if p.at_ts(DIRECTION_TS) {
             func_arg(p, m);
         } else {
