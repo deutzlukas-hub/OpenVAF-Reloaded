@@ -690,6 +690,9 @@ impl ParamsetDecl {
     pub fn param_decls(&self) -> AstChildren<ParamDecl> {
         support::children(&self.syntax)
     }
+    pub fn paramset_assigns(&self) -> AstChildren<ParamsetAssign> {
+        support::children(&self.syntax)
+    }
     pub fn endparamset_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![endparamset])
     }
@@ -1147,6 +1150,27 @@ impl PortConn {
     }
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ParamsetAssign {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ParamsetAssign {
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    pub fn name(&self) -> Option<NameRef> {
+        support::child(&self.syntax)
+    }
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![=])
+    }
+    pub fn val(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2284,6 +2308,21 @@ impl AstNode for PortConn {
         &self.syntax
     }
 }
+impl AstNode for ParamsetAssign {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == PARAMSET_ASSIGN
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl From<PrefixExpr> for Expr {
     fn from(node: PrefixExpr) -> Expr {
         Expr::PrefixExpr(node)
@@ -3217,6 +3256,11 @@ impl std::fmt::Display for PortConns {
     }
 }
 impl std::fmt::Display for PortConn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for ParamsetAssign {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }

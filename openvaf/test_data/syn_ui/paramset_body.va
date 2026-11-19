@@ -18,3 +18,13 @@ endparamset
 paramset ps_missing_localparam_semicolon resistor;
     localparam integer fingers = 4
 endparamset
+
+paramset ps_assignments resistor;
+    parameter real width = 2;
+    .r = width * 100;
+    .gain = 3;
+endparamset
+
+paramset ps_missing_assignment_semicolon resistor;
+    .r = 4
+endparamset

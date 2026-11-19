@@ -325,4 +325,8 @@ PortConn =
 ParamsetDecl =
   AttrList* 'paramset' Name base:NameRef ';'
   ParamDecl*
+  ParamsetAssign*
   'endparamset'
+
+ParamsetAssign =
+  '.' name:NameRef '=' val:Expr ';'

@@ -13,14 +13,22 @@ pub(crate) fn paramset(p: &mut Parser, m: Marker) {
 }
 
 fn paramset_items(p: &mut Parser) {
-    let parameter_recovery =
-        PARAMSET_RECOVERY_SET.union(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW]));
+    let item_recovery =
+        PARAMSET_RECOVERY_SET.union(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW, T![.]]));
     while !p.at_ts(PARAMSET_RECOVERY_SET) {
         let m = p.start();
 
         match p.current() {
             PARAMETER_KW | LOCALPARAM_KW => {
-                parameter_decl(p, m, parameter_recovery);
+                parameter_decl(p, m, item_recovery);
+            }
+            T![.] => {
+                p.bump(T![.]);
+                name_ref_r(p, item_recovery.union(TokenSet::new(&[T![=], T![;]])));
+                p.expect(T![=]);
+                expr(p);
+                p.expect(T![;]);
+                m.complete(p, PARAMSET_ASSIGN);
             }
             _ => {
                 m.abandon(p);

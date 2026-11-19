@@ -14,3 +14,11 @@ error: unexpected token 'endparamset'; expected ',' or ';'
 20 | endparamset
    | ^^^^^^^^^^^ unexpected token
 
+error: unexpected token 'endparamset'; expected ';'
+   --> /paramset_body.va:30:1
+   |
+29 |     .r = 4
+   |           - expected ';'
+30 | endparamset
+   | ^^^^^^^^^^^ unexpected token
+
