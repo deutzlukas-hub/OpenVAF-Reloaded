@@ -1,0 +1,12 @@
+paramset ps_parameters resistor;
+    parameter real width = 2;
+    parameter integer fingers = 4;
+endparamset
+
+paramset ps_missing_parameter_semicolon resistor;
+    parameter real width = 2
+endparamset
+
+paramset ps_after_error resistor;
+    parameter real length = 3;
+endparamset

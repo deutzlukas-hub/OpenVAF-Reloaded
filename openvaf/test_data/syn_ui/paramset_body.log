@@ -1,0 +1,8 @@
+error: unexpected token 'endparamset'; expected ',' or ';'
+  --> /paramset_body.va:8:1
+  |
+7 |     parameter real width = 2
+  |                             - expected ',' or ';'
+8 | endparamset
+  | ^^^^^^^^^^^ unexpected token
+

@@ -13,8 +13,20 @@ pub(crate) fn paramset(p: &mut Parser, m: Marker) {
 }
 
 fn paramset_items(p: &mut Parser) {
-    // Body syntax is deferred; retain its tokens inside the paramset node.
+    let parameter_recovery =
+        PARAMSET_RECOVERY_SET.union(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW]));
     while !p.at_ts(PARAMSET_RECOVERY_SET) {
-        p.bump_any();
+        let m = p.start();
+
+        match p.current() {
+            PARAMETER_KW => {
+                parameter_decl(p, m, parameter_recovery);
+            }
+            _ => {
+                m.abandon(p);
+                // Other body syntax is deferred; retain its tokens inside the paramset node.
+                p.bump_any();
+            }
+        }
     }
 }

@@ -324,4 +324,5 @@ PortConn =
 
 ParamsetDecl =
   AttrList* 'paramset' Name base:NameRef ';'
+  ParamDecl*
   'endparamset'

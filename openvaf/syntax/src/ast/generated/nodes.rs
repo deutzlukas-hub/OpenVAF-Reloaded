@@ -687,6 +687,9 @@ impl ParamsetDecl {
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![;])
     }
+    pub fn param_decls(&self) -> AstChildren<ParamDecl> {
+        support::children(&self.syntax)
+    }
     pub fn endparamset_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![endparamset])
     }
