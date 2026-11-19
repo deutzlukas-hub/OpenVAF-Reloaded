@@ -6,3 +6,11 @@ error: unexpected token 'endparamset'; expected ',' or ';'
 8 | endparamset
   | ^^^^^^^^^^^ unexpected token
 
+error: unexpected token 'endparamset'; expected ',' or ';'
+   --> /paramset_body.va:20:1
+   |
+19 |     localparam integer fingers = 4
+   |                                   - expected ',' or ';'
+20 | endparamset
+   | ^^^^^^^^^^^ unexpected token
+

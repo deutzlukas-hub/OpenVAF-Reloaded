@@ -19,7 +19,7 @@ fn paramset_items(p: &mut Parser) {
         let m = p.start();
 
         match p.current() {
-            PARAMETER_KW => {
+            PARAMETER_KW | LOCALPARAM_KW => {
                 parameter_decl(p, m, parameter_recovery);
             }
             _ => {

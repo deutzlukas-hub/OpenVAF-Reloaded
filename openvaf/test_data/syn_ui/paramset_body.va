@@ -10,3 +10,11 @@ endparamset
 paramset ps_after_error resistor;
     parameter real length = 3;
 endparamset
+
+paramset ps_localparam resistor;
+    localparam integer fingers = 4;
+endparamset
+
+paramset ps_missing_localparam_semicolon resistor;
+    localparam integer fingers = 4
+endparamset
