@@ -22,3 +22,10 @@ error: unexpected token 'endparamset'; expected ';'
 30 | endparamset
    | ^^^^^^^^^^^ unexpected token
 
+error: unexpected token 'endparamset'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /paramset_body.va:34:1
+   |
+34 | endparamset
+   | ^^^^^^^^^^^ unexpected_token
+

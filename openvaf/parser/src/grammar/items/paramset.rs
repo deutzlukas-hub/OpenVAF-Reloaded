@@ -1,4 +1,5 @@
 use super::*;
+use crate::grammar::expressions::EXPR_EXPECTED;
 
 const PARAMSET_RECOVERY_SET: TokenSet = ITEM_RECOVERY_SET.union(TokenSet::unique(ENDPARAMSET_KW));
 
@@ -26,7 +27,11 @@ fn paramset_items(p: &mut Parser) {
                 p.bump(T![.]);
                 name_ref_r(p, item_recovery.union(TokenSet::new(&[T![=], T![;]])));
                 p.expect(T![=]);
-                expr(p);
+                if p.at_ts(item_recovery) {
+                    p.error(p.unexpected_tokens_msg(EXPR_EXPECTED.to_vec()));
+                } else {
+                    expr(p);
+                }
                 p.expect(T![;]);
                 m.complete(p, PARAMSET_ASSIGN);
             }

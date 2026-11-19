@@ -28,3 +28,7 @@ endparamset
 paramset ps_missing_assignment_semicolon resistor;
     .r = 4
 endparamset
+
+paramset ps_missing_assignment_value resistor;
+    .r =
+endparamset
