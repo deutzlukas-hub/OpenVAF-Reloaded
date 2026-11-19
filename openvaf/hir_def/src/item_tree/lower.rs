@@ -13,7 +13,7 @@ use super::{
     Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
     Event, Function, FunctionArg, FunctionItem, Instantiation, ItemTree, ItemTreeDiagnostic,
     ItemTreeId, Module, ModuleItem, Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param,
-    Port, RootItem, Var,
+    Paramset, Port, RootItem, Var,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -80,10 +80,10 @@ impl Ctx {
             ast::Item::DisciplineDecl(discipline) => self.lower_discipline(discipline)?.into(),
             ast::Item::NatureDecl(nature) => self.lower_nature(nature)?.into(),
             ast::Item::ModuleDecl(module) => self.lower_module(module)?.into(),
+            ast::Item::ParamsetDecl(paramset) => self.lower_paramset(paramset)?.into(),
         };
         Some(item)
     }
-
     fn lower_discipline(&mut self, decl: ast::DisciplineDecl) -> Option<ItemTreeId<Discipline>> {
         use kw::raw as kw;
         let name = decl.name()?.as_name();
@@ -981,6 +981,13 @@ impl Ctx {
             let param = self.tree.data.alias_parameters.push_and_get_key(param);
             dst.push(param.into())
         }
+    }
+
+    fn lower_paramset(&mut self, decl: ast::ParamsetDecl) -> Option<ItemTreeId<Paramset>> {
+        let ast_id = self.source_ast_id_map.ast_id(&decl);
+        let name = decl.name()?.as_name();
+        let base = decl.base()?.as_name();
+        Some(self.tree.data.paramsets.push_and_get_key(Paramset { name, base, ast_id }))
     }
 }
 

@@ -149,6 +149,7 @@ pub(crate) const KINDS_SRC: KindsSrc = KindsSrc {
         "PORT_CONN",
         "LITERAL",
         "MODULE_DECL",
+        "PARAMSET_DECL",
         "MODULE_PORT",
         "MODULE_PORTS",
         "GENVAR_DECL",

@@ -150,6 +150,7 @@ pub enum SyntaxKind {
     PORT_CONN,
     LITERAL,
     MODULE_DECL,
+    PARAMSET_DECL,
     MODULE_PORT,
     MODULE_PORTS,
     GENVAR_DECL,

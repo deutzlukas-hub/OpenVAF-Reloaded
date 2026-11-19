@@ -1,0 +1,26 @@
+error: unexpected token 'parameter'; expected ';'
+  --> /paramset_header.va:7:5
+  |
+6 | paramset ps_missing_semicolon resistor
+  |                                       - expected ';'
+7 |     parameter real width = 2;
+  |     ^^^^^^^^^ unexpected token
+
+error: unexpected token 'integer'; expected identifier
+   --> /paramset_header.va:11:10
+   |
+11 | paramset integer resistor;
+   |          ^^^^^^^ expected identifier
+
+error: unexpected token 'integer'; expected identifier
+   --> /paramset_header.va:16:22
+   |
+16 | paramset ps_bad_base integer;
+   |                      ^^^^^^^ expected identifier
+
+error: unexpected token ';'; expected identifier
+   --> /paramset_header.va:21:20
+   |
+21 | paramset ps_no_base;
+   |                    ^ expected identifier
+

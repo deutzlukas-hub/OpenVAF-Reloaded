@@ -1,0 +1,20 @@
+use super::*;
+
+const PARAMSET_RECOVERY_SET: TokenSet = ITEM_RECOVERY_SET.union(TokenSet::unique(ENDPARAMSET_KW));
+
+pub(crate) fn paramset(p: &mut Parser, m: Marker) {
+    p.bump(PARAMSET_KW);
+    name_r(p, TokenSet::new(&[IDENT, T![;], PARAMETER_KW, ENDPARAMSET_KW]));
+    name_ref_r(p, TokenSet::new(&[T![;], PARAMETER_KW, ENDPARAMSET_KW]));
+    p.expect(T![;]);
+    paramset_items(p);
+    p.expect(ENDPARAMSET_KW);
+    m.complete(p, PARAMSET_DECL);
+}
+
+fn paramset_items(p: &mut Parser) {
+    // Body syntax is deferred; retain its tokens inside the paramset node.
+    while !p.at_ts(PARAMSET_RECOVERY_SET) {
+        p.bump_any();
+    }
+}

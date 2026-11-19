@@ -1,0 +1,22 @@
+paramset ps_resistor resistor;
+    parameter real width = 2;
+    .r = width;
+endparamset
+
+paramset ps_missing_semicolon resistor
+    parameter real width = 2;
+    .r = width;
+endparamset
+
+paramset integer resistor;
+    parameter real width = 2;
+    .r = width;
+endparamset
+
+paramset ps_bad_base integer;
+    parameter real width = 2;
+    .r = width;
+endparamset
+
+paramset ps_no_base;
+endparamset

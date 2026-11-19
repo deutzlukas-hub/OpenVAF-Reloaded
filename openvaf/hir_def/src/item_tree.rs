@@ -105,6 +105,7 @@ impl ItemTree {
     fn shrink_to_fit(&mut self) {
         let ItemTreeData {
             modules,
+            paramsets,
             disciplines,
             natures,
             nature_attrs,
@@ -120,6 +121,7 @@ impl ItemTree {
             events,
         } = &mut self.data;
         modules.shrink_to_fit();
+        paramsets.shrink_to_fit();
         disciplines.shrink_to_fit();
         natures.shrink_to_fit();
         variables.shrink_to_fit();
@@ -144,6 +146,7 @@ impl ItemTree {
 #[derive(Default, Debug, Eq, PartialEq)]
 pub struct ItemTreeData {
     pub modules: Arena<Module>,
+    pub paramsets: Arena<Paramset>,
     pub disciplines: Arena<Discipline>,
     pub natures: Arena<Nature>,
     pub nature_attrs: Arena<NatureAttr>,
@@ -183,12 +186,14 @@ pub type ItemTreeId<N> = Idx<N>;
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum RootItem {
     Module(ItemTreeId<Module>),
+    Paramset(ItemTreeId<Paramset>),
     Nature(ItemTreeId<Nature>),
     Discipline(ItemTreeId<Discipline>),
 }
 
 impl_from_typed! (
     Module(ItemTreeId<Module>),
+    Paramset(ItemTreeId<Paramset>),
     Nature(ItemTreeId<Nature>),
     Discipline(ItemTreeId<Discipline>) for RootItem
 );
@@ -267,6 +272,7 @@ macro_rules! item_tree_nodes {
 
 item_tree_nodes! {
     Module in modules -> ast::ModuleDecl,
+    Paramset in paramsets -> ast::ParamsetDecl,
     Discipline in disciplines -> ast::DisciplineDecl,
     Nature in natures -> ast::NatureDecl,
 
@@ -301,6 +307,13 @@ pub struct Module {
     /// distinguishable in diagnostics/debugging, even though `BusDecl`
     /// itself is reused verbatim — see `Enhancement-4.md` §3.
     pub var_arrays: Vec<BusDecl>,
+}
+
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct Paramset {
+    pub name: Name,
+    pub base: Name,
+    pub ast_id: AstId<ast::ParamsetDecl>,
 }
 
 /// A vectored net/port declaration (e.g. `electrical [3:0] bus;`), or an

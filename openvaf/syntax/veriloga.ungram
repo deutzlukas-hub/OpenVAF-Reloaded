@@ -187,7 +187,7 @@ SourceFile =
   Item*
 
 Item =
-   DisciplineDecl | NatureDecl | ModuleDecl
+   DisciplineDecl | NatureDecl | ModuleDecl | ParamsetDecl
 
 DisciplineDecl =
   AttrList* 'discipline' Name ';'
@@ -320,3 +320,8 @@ PortConns =
 // empty (an open/unconnected port, e.g. the middle slot in `inst(a, , c)`).
 PortConn =
   ('.' name:Name '(' net:Expr ')') | net:Expr
+
+
+ParamsetDecl =
+  AttrList* 'paramset' Name base:NameRef ';'
+  'endparamset'
