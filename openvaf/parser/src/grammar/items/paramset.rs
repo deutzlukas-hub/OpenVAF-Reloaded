@@ -18,10 +18,17 @@ fn paramset_items(p: &mut Parser) {
         PARAMSET_RECOVERY_SET.union(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW, T![.]]));
     while !p.at_ts(PARAMSET_RECOVERY_SET) {
         let m = p.start();
+        let has_attrs = p.at(T!["(*"]);
+        attrs(p, item_recovery);
 
         match p.current() {
             PARAMETER_KW | LOCALPARAM_KW => {
                 parameter_decl(p, m, item_recovery);
+            }
+            T![.] if has_attrs => {
+                // VAMS-2023 Syntax 6-4 forbids attributes before dot assignments.
+                p.error(p.unexpected_tokens_msg(vec![PARAMETER_KW, LOCALPARAM_KW]));
+                m.complete(p, ERROR);
             }
             T![.] => {
                 paramset_assign(p, m, item_recovery);

@@ -29,3 +29,9 @@ literal, '~', '!', '+' or '-'
 34 | endparamset
    | ^^^^^^^^^^^ unexpected_token
 
+error: unexpected token '.'; expected 'parameter' or 'localparam'
+   --> /paramset_body.va:45:39
+   |
+45 |     (* description = "not allowed" *) .r = 2;
+   |                                       ^ expected 'parameter' or 'localparam'
+

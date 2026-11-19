@@ -32,3 +32,15 @@ endparamset
 paramset ps_missing_assignment_value resistor;
     .r =
 endparamset
+
+paramset ps_attributed_parameters resistor;
+    (* description = "width" *)
+    parameter real width = 2;
+    (* description = "fingers" *)
+    localparam integer fingers = 4;
+    .r = width;
+endparamset
+
+paramset ps_attributed_assignment resistor;
+    (* description = "not allowed" *) .r = 2;
+endparamset
