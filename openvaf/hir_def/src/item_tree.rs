@@ -119,6 +119,7 @@ impl ItemTree {
             functions,
             instantiations,
             events,
+            paramset_assignments,
         } = &mut self.data;
         modules.shrink_to_fit();
         paramsets.shrink_to_fit();
@@ -136,6 +137,7 @@ impl ItemTree {
         events.shrink_to_fit();
         nature_attrs.shrink_to_fit();
         discipline_attrs.shrink_to_fit();
+        paramset_assignments.shrink_to_fit();
     }
 
     pub fn block_scope(&self, block: AstId<BlockStmt>) -> &Block {
@@ -161,6 +163,7 @@ pub struct ItemTreeData {
     pub functions: Arena<Function>,
     pub instantiations: Arena<Instantiation>,
     pub events: Arena<Event>,
+    pub paramset_assignments: Arena<ParamsetAssign>,
 }
 
 /// Trait implemented by all item nodes in the item tree.
@@ -383,9 +386,27 @@ impl_from_typed! (
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum ParamsetItem {
     Parameter(ItemTreeId<Param>),
+    Assignment(ItemTreeId<ParamsetAssign>),
 }
 
-impl_from_typed!(Parameter(ItemTreeId<Param>) for ParamsetItem);
+impl_from_typed! (
+    Parameter(ItemTreeId<Param>),
+    Assignment(ItemTreeId<ParamsetAssign>) for ParamsetItem
+);
+
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct ParamsetAssign {
+    pub name: Name,
+    pub ast_id: AstId<ast::ParamsetAssign>,
+}
+
+impl Index<ItemTreeId<ParamsetAssign>> for ItemTree {
+    type Output = ParamsetAssign;
+
+    fn index(&self, id: ItemTreeId<ParamsetAssign>) -> &Self::Output {
+        &self.data.paramset_assignments[id]
+    }
+}
 
 /// A single instantiated unit of a sub-module (`Instantiation` AST item may
 /// declare several comma-separated instances, or expand into several via an

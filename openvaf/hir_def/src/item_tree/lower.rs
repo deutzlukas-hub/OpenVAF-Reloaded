@@ -13,7 +13,7 @@ use super::{
     Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
     Event, Function, FunctionArg, FunctionItem, Instantiation, ItemTree, ItemTreeDiagnostic,
     ItemTreeId, Module, ModuleItem, Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param,
-    Paramset, Port, RootItem, Var,
+    Paramset, ParamsetAssign, ParamsetItem, Port, RootItem, Var,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -988,10 +988,24 @@ impl Ctx {
         let name = decl.name()?.as_name();
         let base = decl.base()?.as_name();
         let mut items = Vec::new();
-        for param in decl.param_decls() {
-            self.lower_param(param, &mut items);
+        for item in decl.syntax().children() {
+            match_ast! {
+                match item {
+                    ast::ParamDecl(param) => self.lower_param(param, &mut items),
+                    ast::ParamsetAssign(assign) => self.lower_paramset_assign(assign, &mut items),
+                    _ => (),
+                }
+            }
         }
         Some(self.tree.data.paramsets.push_and_get_key(Paramset { name, base, items, ast_id }))
+    }
+
+    fn lower_paramset_assign(&mut self, decl: ast::ParamsetAssign, dst: &mut Vec<ParamsetItem>) {
+        let Some(name) = decl.name() else { return };
+        let assign =
+            ParamsetAssign { name: name.as_name(), ast_id: self.source_ast_id_map.ast_id(&decl) };
+        let id = self.tree.data.paramset_assignments.push_and_get_key(assign);
+        dst.push(id.into());
     }
 }
 
