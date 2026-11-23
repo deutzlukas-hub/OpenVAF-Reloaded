@@ -6,7 +6,7 @@ use basedb::{AstIdMap, BaseDB, ErasedAstId, FileId};
 use stdx::{impl_display, pretty};
 use syntax::name::Name;
 use syntax::sourcemap::{FileSpan, SourceMap};
-use syntax::{Parse, SourceFile};
+use syntax::{ast, AstNode, Parse, SourceFile};
 
 use super::{ResolvedPath, ScopeDefItem};
 use crate::db::HirDefDB;
@@ -57,6 +57,12 @@ pub enum DefDiagnostic {
     UnknownInstantiatedModule {
         ast_id: ErasedAstId,
         module: Name,
+    },
+    /// A paramset header references a base that does not name a module.
+    UnknownParamsetBase {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        base: Name,
     },
     /// An instantiation's port-connection list has a different length than
     /// the instantiated module's port list (only checked for a fully
@@ -164,6 +170,23 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         message: format!("no module named '{module}' was found in this file"),
                     }],
                 )
+            }
+            DefDiagnostic::UnknownParamsetBase { ast_id, paramset, base } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetDecl::cast(syntax)
+                    .and_then(|decl| decl.base())
+                    .map(|base| base.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!("paramset '{paramset}' has invalid module base '{base}'"))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{base}' does not name a module in this file"),
+                    }])
             }
             DefDiagnostic::InstancePortCountMismatch {
                 ast_id,

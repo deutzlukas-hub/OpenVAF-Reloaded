@@ -13,11 +13,11 @@ use crate::builtin::insert_module_builtin_scope;
 use crate::db::HirDefDB;
 use crate::item_tree::{
     BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree, ItemTreeId, ItemTreeNode,
-    Module, ModuleItem, RootItem,
+    Module, ModuleItem, Paramset, RootItem,
 };
 use crate::{
     BlockId, BlockLoc, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc, Intern, ItemLoc,
-    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ScopeId,
+    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ParamsetLoc, ScopeId,
 };
 
 /// The public `.name` every built-in ngspice device (`SPICEdev::DEVpublic`)
@@ -305,8 +305,29 @@ impl DefCollector<'_> {
                     let (module_id, scope) = self.predeclare_module(module, root_scope);
                     modules.push((module, module_id, scope));
                 }
-                // Header only; paramset name resolution is not implemented yet.
-                RootItem::Paramset(_) => {}
+                RootItem::Paramset(paramset) => {
+                    let id = ParamsetLoc {
+                        scope: ScopeId {
+                            root_file: self.root_file,
+                            local_scope: root_scope,
+                            src: self.map.src,
+                        },
+                        id: paramset,
+                    }
+                    .intern(self.db);
+                    let name = self.tree[paramset].name.clone();
+                    // Duplicates are invalid until overload resolution is supported.
+                    // Keep the first definition available for root lookup.
+                    if let Some(&old) = self.map[root_scope].declarations.get(&name) {
+                        self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                            old,
+                            new: id.into(),
+                            name,
+                        });
+                    } else {
+                        self.insert_decl(root_scope, name, id);
+                    }
+                }
                 RootItem::Nature(nature) => {
                     let id = NatureLoc { root_file: self.root_file, id: nature }.intern(self.db);
                     self.insert_decl(root_scope, self.tree[nature].name.clone(), id);
@@ -330,6 +351,10 @@ impl DefCollector<'_> {
             }
         }
 
+        // Validate paramset bases after predeclaring all modules, so a base
+        // can refer to a module declared later in the file.
+        self.collect_paramset_bases(root_scope);
+
         // Pass 2: now that every module name in the file is resolvable,
         // check for instantiation cycles and collect each module's
         // internal items (including resolving/diagnosing its
@@ -352,6 +377,21 @@ impl DefCollector<'_> {
         insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
         self.check_reserved_module_name(module);
         (module_id, scope)
+    }
+
+    fn collect_paramset_bases(&mut self, root_scope: LocalScopeId) {
+        for item in &*self.tree.top_level {
+            let RootItem::Paramset(id) = *item else { continue };
+            let paramset: &Paramset = &self.tree[id];
+            if self.map.resolve_local_item_in_scope::<ModuleId>(root_scope, &paramset.base).is_err()
+            {
+                self.map.diagnostics.push(DefDiagnostic::UnknownParamsetBase {
+                    ast_id: paramset.ast_id.into(),
+                    paramset: paramset.name.clone(),
+                    base: paramset.base.clone(),
+                });
+            }
+        }
     }
 
     /// Warns (via the `reserved_module_name` lint, off by default, enabled

@@ -17,7 +17,7 @@ use crate::db::HirDefDB;
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, EventId, FunctionArgId, FunctionId,
-    InstantiationId, Lookup, ModuleId, NatureAttrId, NatureId, NodeId, ParamId, VarId,
+    InstantiationId, Lookup, ModuleId, NatureAttrId, NatureId, NodeId, ParamId, ParamsetId, VarId,
 };
 
 mod collect;
@@ -76,6 +76,7 @@ impl From<NatureAttrId> for NatureAccess {
 #[derive(Debug, Hash, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeDefItem {
     ModuleId(ModuleId),
+    ParamsetId(ParamsetId),
     BlockId(BlockId),
     NatureId(NatureId),
     NatureAccess(NatureAccess),
@@ -99,6 +100,7 @@ impl ScopeDefItem {
     pub fn ast_id(&self, db: &dyn HirDefDB) -> Option<ErasedAstId> {
         let id: ErasedAstId = match self {
             ScopeDefItem::ModuleId(module) => module.lookup(db).ast_id(db).into(),
+            ScopeDefItem::ParamsetId(paramset) => paramset.lookup(db).ast_id(db).into(),
             ScopeDefItem::BlockId(block) => block.lookup(db).ast.into(),
             ScopeDefItem::NatureId(nature) => nature.lookup(db).ast_id(db).into(),
             ScopeDefItem::NatureAccess(access) => access.0.lookup(db).ast_id(db).into(),
@@ -129,6 +131,12 @@ impl ScopeDefItem {
         let res = match self {
             ScopeDefItem::ModuleId(module) => ast_id_map
                 .get(module.lookup(db).ast_id(db))
+                .to_node(parse.tree().syntax())
+                .name()?
+                .syntax()
+                .text_range(),
+            ScopeDefItem::ParamsetId(paramset) => ast_id_map
+                .get(paramset.lookup(db).ast_id(db))
                 .to_node(parse.tree().syntax())
                 .name()?
                 .syntax()
@@ -223,6 +231,7 @@ impl ScopeDefItem {
 
 impl_from! {
     ModuleId,
+    ParamsetId,
     BlockId,
     NatureId,
     NatureAccess,
@@ -265,6 +274,7 @@ macro_rules! scope_item_kinds {
 
 scope_item_kinds! {
     ModuleId => "module",
+    ParamsetId => "paramset",
     BlockId => "block scope",
     NatureId => "nature",
     DisciplineId => "discipline",

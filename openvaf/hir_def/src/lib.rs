@@ -222,6 +222,9 @@ impl_intern!(BlockId, BlockLoc, intern_block, lookup_intern_block);
 pub type ModuleLoc = ItemLoc<Module>;
 impl_intern!(ModuleId, ModuleLoc, intern_module, lookup_intern_module);
 
+pub type ParamsetLoc = ItemLoc<item_tree::Paramset>;
+impl_intern!(ParamsetId, ParamsetLoc, intern_paramset, lookup_intern_paramset);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisciplineLoc {
     pub root_file: FileId,

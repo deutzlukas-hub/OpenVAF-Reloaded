@@ -394,6 +394,7 @@ impl Scope {
                     // `hir_def::ItemTree`/`DefMap`. Add a `ScopeDef`
                     // variant here if IDE-facing tooling needs it later.
                     ScopeDefItem::BuiltIn(_)
+                    | ScopeDefItem::ParamsetId(_)
                     | ScopeDefItem::NatureId(_)
                     | ScopeDefItem::NatureAccess(_)
                     | ScopeDefItem::DisciplineId(_)

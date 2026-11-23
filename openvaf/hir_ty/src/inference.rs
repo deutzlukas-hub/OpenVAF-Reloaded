@@ -431,6 +431,7 @@ impl Ctx<'_> {
                 match self.resolve_path(stmt, expr, path)? {
                     ScopeDefItem::BlockId(_)
                     | ScopeDefItem::ModuleId(_)
+                    | ScopeDefItem::ParamsetId(_)
                     | ScopeDefItem::InstantiationId(_) => Ty::Scope,
                     ScopeDefItem::NatureId(nature) => Ty::Nature(nature),
                     ScopeDefItem::DisciplineId(discipline) => Ty::Discipline(discipline),
