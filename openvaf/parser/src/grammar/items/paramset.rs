@@ -24,16 +24,7 @@ fn paramset_items(p: &mut Parser) {
                 parameter_decl(p, m, item_recovery);
             }
             T![.] => {
-                p.bump(T![.]);
-                name_ref_r(p, item_recovery.union(TokenSet::new(&[T![=], T![;]])));
-                p.expect(T![=]);
-                if p.at_ts(item_recovery) {
-                    p.error(p.unexpected_tokens_msg(EXPR_EXPECTED.to_vec()));
-                } else {
-                    expr(p);
-                }
-                p.expect(T![;]);
-                m.complete(p, PARAMSET_ASSIGN);
+                paramset_assign(p, m, item_recovery);
             }
             _ => {
                 m.abandon(p);
@@ -42,4 +33,17 @@ fn paramset_items(p: &mut Parser) {
             }
         }
     }
+}
+
+fn paramset_assign(p: &mut Parser, m: Marker, recovery: TokenSet) {
+    p.bump(T![.]);
+    name_ref_r(p, recovery.union(TokenSet::new(&[T![=], T![;]])));
+    p.expect(T![=]);
+    if p.at_ts(recovery) {
+        p.error(p.unexpected_tokens_msg(EXPR_EXPECTED.to_vec()));
+    } else {
+        expr(p);
+    }
+    p.expect(T![;]);
+    m.complete(p, PARAMSET_ASSIGN);
 }
