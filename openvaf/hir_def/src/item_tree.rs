@@ -313,6 +313,7 @@ pub struct Module {
 pub struct Paramset {
     pub name: Name,
     pub base: Name,
+    pub items: Vec<ParamsetItem>,
     pub ast_id: AstId<ast::ParamsetDecl>,
 }
 
@@ -378,6 +379,13 @@ impl_from_typed! (
     Instantiation(ItemTreeId<Instantiation>),
     Event(ItemTreeId<Event>) for ModuleItem
 );
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub enum ParamsetItem {
+    Parameter(ItemTreeId<Param>),
+}
+
+impl_from_typed!(Parameter(ItemTreeId<Param>) for ParamsetItem);
 
 /// A single instantiated unit of a sub-module (`Instantiation` AST item may
 /// declare several comma-separated instances, or expand into several via an

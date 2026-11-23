@@ -987,7 +987,11 @@ impl Ctx {
         let ast_id = self.source_ast_id_map.ast_id(&decl);
         let name = decl.name()?.as_name();
         let base = decl.base()?.as_name();
-        Some(self.tree.data.paramsets.push_and_get_key(Paramset { name, base, ast_id }))
+        let mut items = Vec::new();
+        for param in decl.param_decls() {
+            self.lower_param(param, &mut items);
+        }
+        Some(self.tree.data.paramsets.push_and_get_key(Paramset { name, base, items, ast_id }))
     }
 }
 
