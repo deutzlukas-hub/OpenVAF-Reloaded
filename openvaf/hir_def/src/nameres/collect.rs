@@ -396,6 +396,7 @@ impl DefCollector<'_> {
     }
 
     fn check_paramset_assignment_targets(&mut self, root_scope: LocalScopeId) {
+        let ast_id_map = self.db.ast_id_map(self.root_file);
         for item in &*self.tree.top_level {
             let RootItem::Paramset(id) = *item else { continue };
             let paramset = &self.tree[id];
@@ -412,19 +413,38 @@ impl DefCollector<'_> {
                 let assignment = &self.tree[id];
                 // Dot targets must be declared in the associated module, not
                 // found through its parent scope.
-                let Some(ScopeDefItem::ParamId(parameter)) =
-                    self.map[module_scope].declarations.get(&assignment.name).copied()
-                else {
-                    // Output variables and system parameters need separate classification.
-                    continue;
-                };
-                if self.tree[parameter.lookup(self.db).id].is_local {
-                    self.map.diagnostics.push(DefDiagnostic::ParamsetLocalparamTarget {
-                        ast_id: assignment.ast_id.into(),
-                        paramset: paramset.name.clone(),
-                        module: paramset.base.clone(),
-                        target: assignment.name.clone(),
-                    });
+                match self.map[module_scope].declarations.get(&assignment.name).copied() {
+                    Some(ScopeDefItem::ParamId(parameter))
+                        if self.tree[parameter.lookup(self.db).id].is_local =>
+                    {
+                        self.map.diagnostics.push(DefDiagnostic::ParamsetLocalparamTarget {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            module: paramset.base.clone(),
+                            target: assignment.name.clone(),
+                        });
+                    }
+                    Some(ScopeDefItem::VarId(variable)) => {
+                        let var = &self.tree[variable.lookup(self.db).id];
+                        // Keep this in sync with ModuleInfo::collect's normal
+                        // output-variable rule in sim_back/src/module_info.rs.
+                        if ast_id_map.get_attr(var.ast_id.into(), "desc").is_none()
+                            && ast_id_map.get_attr(var.ast_id.into(), "units").is_none()
+                        {
+                            self.map.diagnostics.push(
+                                DefDiagnostic::ParamsetNonOutputVariableTarget {
+                                    ast_id: assignment.ast_id.into(),
+                                    paramset: paramset.name.clone(),
+                                    module: paramset.base.clone(),
+                                    target: assignment.name.clone(),
+                                },
+                            );
+                        }
+                    }
+                    // Module parameters and described/unit-annotated module variables
+                    // are valid targets. Unknown names and system parameters are not
+                    // diagnosed until all permitted target kinds can be classified.
+                    _ => {}
                 }
             }
         }

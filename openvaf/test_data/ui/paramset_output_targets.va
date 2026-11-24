@@ -1,0 +1,19 @@
+paramset ps device;
+    .with_desc = 1;
+    .with_units = 2;
+    .internal = 3;
+endparamset
+
+paramset ps_other other;
+    .internal = 4;
+endparamset
+
+module device;
+    (* desc="reported value" *) real with_desc;
+    (* units="V" *) real with_units;
+    real internal;
+endmodule
+
+module other;
+    (* desc="reported value" *) real internal;
+endmodule

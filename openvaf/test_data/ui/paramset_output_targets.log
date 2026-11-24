@@ -1,0 +1,6 @@
+error: paramset 'ps' cannot assign to non-output variable 'internal' of module 'device'
+  --> /paramset_output_targets.va:4:6
+  |
+4 |     .internal = 3;
+  |      ^^^^^^^^ only module output variables are valid dot-assignment targets
+

@@ -75,6 +75,14 @@ pub enum DefDiagnostic {
         module: Name,
         target: Name,
     },
+    /// A paramset dot assignment targets an ordinary module variable, not
+    /// an output variable (which requires a `desc` or `units` attribute).
+    ParamsetNonOutputVariableTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+    },
     /// An instantiation's port-connection list has a different length than
     /// the instantiated module's port list (only checked for a fully
     /// positional connection list, where the count must match exactly).
@@ -216,6 +224,26 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         file_id: span.file,
                         range: span.range.into(),
                         message: "module localparams cannot be assigned through a paramset"
+                            .to_owned(),
+                    }])
+            }
+            DefDiagnostic::ParamsetNonOutputVariableTarget { ast_id, paramset, module, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to non-output variable '{target}' of module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "only module output variables are valid dot-assignment targets"
                             .to_owned(),
                     }])
             }
