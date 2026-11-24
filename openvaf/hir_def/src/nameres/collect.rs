@@ -441,9 +441,16 @@ impl DefCollector<'_> {
                             );
                         }
                     }
+                    Ok(ScopeDefItem::ParamSysFun(_)) => {}
+                    _ if assignment.name.is_sysfun() => {
+                        self.map.diagnostics.push(DefDiagnostic::UnknownParamsetSystemParameter {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            target: assignment.name.clone(),
+                        });
+                    }
                     // Module parameters and described/unit-annotated module variables
-                    // are valid targets. Unknown names and system parameters are not
-                    // diagnosed until all permitted target kinds can be classified.
+                    // are valid targets. Ordinary unknown names are deferred.
                     _ => {}
                 }
             }

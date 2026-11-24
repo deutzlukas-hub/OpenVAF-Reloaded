@@ -1,0 +1,13 @@
+paramset placed device;
+    .$mfactor = 2;
+    .$xposition = 1;
+    .$yposition = -1;
+    .$angle = 90;
+    .$hflip = 0;
+    .$vflip = 1;
+    .$temperature = 300;
+    .$not_a_parameter = 1;
+endparamset
+
+module device;
+endmodule

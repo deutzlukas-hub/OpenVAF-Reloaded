@@ -44,7 +44,13 @@ fn paramset_items(p: &mut Parser) {
 
 fn paramset_assign(p: &mut Parser, m: Marker, recovery: TokenSet) {
     p.bump(T![.]);
-    name_ref_r(p, recovery.union(TokenSet::new(&[T![=], T![;]])));
+    if p.at(SYSFUN) {
+        let name = p.start();
+        p.bump(SYSFUN);
+        name.complete(p, NAME_REF);
+    } else {
+        name_ref_r(p, recovery.union(TokenSet::new(&[T![=], T![;]])));
+    }
     p.expect(T![=]);
     if p.at_ts(recovery) {
         p.error(p.unexpected_tokens_msg(EXPR_EXPECTED.to_vec()));

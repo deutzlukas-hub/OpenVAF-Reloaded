@@ -1,0 +1,12 @@
+error: paramset 'placed' has invalid system-parameter target '$temperature'
+  --> /paramset_system_targets.va:8:6
+  |
+8 |     .$temperature = 300;
+  |      ^^^^^^^^^^^^ '$temperature' is not one of the six module system parameters
+
+error: paramset 'placed' has invalid system-parameter target '$not_a_parameter'
+  --> /paramset_system_targets.va:9:6
+  |
+9 |     .$not_a_parameter = 1;
+  |      ^^^^^^^^^^^^^^^^ '$not_a_parameter' is not one of the six module system parameters
+
