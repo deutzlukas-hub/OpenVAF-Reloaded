@@ -1,0 +1,18 @@
+error: paramset 'ps' cannot assign to localparam 'fixed' through alias 'direct'
+  --> /paramset_alias_targets.va:2:6
+  |
+2 |     .direct = 1;
+  |      ^^^^^^ alias 'direct' resolves to a non-overridable localparam
+
+error: paramset 'ps' cannot assign to localparam 'fixed' through alias 'chained'
+  --> /paramset_alias_targets.va:3:6
+  |
+3 |     .chained = 2;
+  |      ^^^^^^^ alias 'chained' resolves to a non-overridable localparam
+
+error: paramset 'ps' cannot assign to localparam 'fixed' through alias 'forward'
+  --> /paramset_alias_targets.va:4:6
+  |
+4 |     .forward = 3;
+  |      ^^^^^^^ alias 'forward' resolves to a non-overridable localparam
+

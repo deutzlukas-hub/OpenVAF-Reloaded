@@ -1,19 +1,20 @@
 use std::iter::once;
 
 use basedb::{AstId, ErasedAstId, FileId};
+use hir_def::item_tree::{ItemTreeId, ParamsetAssign, ParamsetItem};
 use hir_def::nameres::diagnostics::PathResolveError;
-use hir_def::nameres::{DefMap, ScopeDefItem};
+use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem};
 use hir_def::{
     AliasParamId, Branch, BranchId, BranchKind, DisciplineId, ItemLoc, ItemTree,
     LocalDisciplineAttrId, LocalNatureAttrId, Lookup, ModuleId, ModuleLoc, NatureId, NodeId,
-    NodeTypeDecl, Path, ScopeId,
+    NodeTypeDecl, ParamsetId, Path, ScopeId,
 };
 use syntax::ast::ArgListOwner;
 use syntax::name::Name;
 use syntax::{ast, AstNode, SyntaxNodePtr};
 use typed_index_collections::TiSlice;
 
-use crate::db::HirTyDB;
+use crate::db::{Alias, HirTyDB};
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub struct DuplicateItem<Item, Def> {
@@ -25,6 +26,7 @@ pub struct DuplicateItem<Item, Def> {
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub enum TypeValidationDiagnostic {
     PathError { err: PathResolveError, src: SyntaxNodePtr },
+    ParamsetAliasLocalparamTarget(ErasedAstId, Name, Name, hir_def::ParamId),
     DuplicateDisciplineAttr(DuplicateItem<LocalDisciplineAttrId, DisciplineId>),
     DuplicateNatureAttr(DuplicateItem<LocalNatureAttrId, NatureId>),
     MultipleDirections(DuplicateItem<AstId<ast::PortDecl>, NodeId>),
@@ -65,6 +67,7 @@ impl TypeValidationCtx<'_> {
                 ScopeDefItem::NatureId(nature) => self.verify_nature(nature),
                 ScopeDefItem::DisciplineId(discipline) => self.verify_discipline(discipline),
                 ScopeDefItem::ModuleId(module) => self.verify_module(module),
+                ScopeDefItem::ParamsetId(paramset) => self.verify_paramset(paramset),
                 _ => (),
             }
         }
@@ -336,6 +339,51 @@ impl TypeValidationCtx<'_> {
                 let err = DuplicateItem { src: def, first: id, subsequent: duplicates };
                 self.report(wrap_err(err))
             }
+        }
+    }
+
+    fn verify_paramset(&mut self, paramset: ParamsetId) {
+        let data = &self.tree[paramset.lookup(self.db.upcast()).id];
+        let Ok(module) =
+            self.def_map.resolve_local_item_in_scope::<ModuleId>(self.def_map.root(), &data.base)
+        else {
+            // Name resolution has already reported an invalid base.
+            return;
+        };
+        let scope = module.lookup(self.db.upcast()).scope.local_scope;
+        for item in &data.items {
+            match *item {
+                ParamsetItem::Assignment(assignment) => {
+                    self.verify_paramset_assignment(paramset, scope, assignment)
+                }
+                ParamsetItem::Parameter(_) => (),
+            }
+        }
+    }
+
+    fn verify_paramset_assignment(
+        &mut self,
+        paramset: ParamsetId,
+        module_scope: LocalScopeId,
+        id: ItemTreeId<ParamsetAssign>,
+    ) {
+        let assignment = &self.tree[id];
+        let Some(ScopeDefItem::AliasParamId(alias)) =
+            self.def_map[module_scope].declarations.get(&assignment.name).copied()
+        else {
+            return;
+        };
+        // Keep the alias declaration legal; only an attempt to use it
+        // as an override of a localparam is diagnosed here.
+        let Some(Alias::Param(target)) = self.db.resolve_alias(alias) else { return };
+        if self.db.param_data(target).is_local {
+            let name = &self.tree[paramset.lookup(self.db.upcast()).id].name;
+            self.report(TypeValidationDiagnostic::ParamsetAliasLocalparamTarget(
+                assignment.ast_id.into(),
+                name.clone(),
+                assignment.name.clone(),
+                target,
+            ));
         }
     }
 }

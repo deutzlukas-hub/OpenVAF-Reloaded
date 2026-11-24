@@ -12,7 +12,7 @@ use hir_def::{
 };
 use syntax::name::Name;
 use syntax::sourcemap::{FileSpan, SourceMap};
-use syntax::{Parse, SourceFile, TextRange};
+use syntax::{ast, AstNode, Parse, SourceFile, TextRange};
 pub use types::TypeValidationDiagnostic;
 
 use crate::db::HirTyDB;
@@ -722,6 +722,33 @@ impl Diagnostic for TypeValidationDiagnosticWrapped<'_> {
                         message: err.message(),
                     }])
                     .with_message(err.to_string())
+            }
+            TypeValidationDiagnostic::ParamsetAliasLocalparamTarget(
+                assignment,
+                ref paramset,
+                ref alias,
+                target,
+            ) => {
+                let syntax = self.map.get_syntax(assignment).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.map.get_syntax(assignment).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                let target_data = self.db.param_data(target);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to localparam '{}' through alias '{alias}'",
+                        target_data.name
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!(
+                            "alias '{alias}' resolves to a non-overridable localparam"
+                        ),
+                    }])
             }
             TypeValidationDiagnostic::DuplicateDisciplineAttr(ref info) => {
                 let discipline = &self.item_tree[info.src.lookup(self.db.upcast()).id];
