@@ -13,7 +13,7 @@ use crate::builtin::insert_module_builtin_scope;
 use crate::db::HirDefDB;
 use crate::item_tree::{
     BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree, ItemTreeId, ItemTreeNode,
-    Module, ModuleItem, Paramset, RootItem,
+    Module, ModuleItem, Paramset, ParamsetItem, RootItem,
 };
 use crate::{
     BlockId, BlockLoc, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc, Intern, ItemLoc,
@@ -363,6 +363,7 @@ impl DefCollector<'_> {
         for &(item_tree, module_id, scope) in &modules {
             self.collect_module_items(item_tree, module_id, scope, root_scope);
         }
+        self.check_paramset_assignment_targets(root_scope);
     }
 
     fn predeclare_module(
@@ -390,6 +391,41 @@ impl DefCollector<'_> {
                     paramset: paramset.name.clone(),
                     base: paramset.base.clone(),
                 });
+            }
+        }
+    }
+
+    fn check_paramset_assignment_targets(&mut self, root_scope: LocalScopeId) {
+        for item in &*self.tree.top_level {
+            let RootItem::Paramset(id) = *item else { continue };
+            let paramset = &self.tree[id];
+            let Ok(module) =
+                self.map.resolve_local_item_in_scope::<ModuleId>(root_scope, &paramset.base)
+            else {
+                // The header already has an invalid-base diagnostic.
+                continue;
+            };
+            let module_scope = module.lookup(self.db).scope.local_scope;
+
+            for item in &paramset.items {
+                let ParamsetItem::Assignment(id) = *item else { continue };
+                let assignment = &self.tree[id];
+                // Dot targets must be declared in the associated module, not
+                // found through its parent scope.
+                let Some(ScopeDefItem::ParamId(parameter)) =
+                    self.map[module_scope].declarations.get(&assignment.name).copied()
+                else {
+                    // Output variables and system parameters need separate classification.
+                    continue;
+                };
+                if self.tree[parameter.lookup(self.db).id].is_local {
+                    self.map.diagnostics.push(DefDiagnostic::ParamsetLocalparamTarget {
+                        ast_id: assignment.ast_id.into(),
+                        paramset: paramset.name.clone(),
+                        module: paramset.base.clone(),
+                        target: assignment.name.clone(),
+                    });
+                }
             }
         }
     }

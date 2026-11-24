@@ -64,6 +64,17 @@ pub enum DefDiagnostic {
         paramset: Name,
         base: Name,
     },
+    /// A paramset dot assignment targets a localparam in its base module.
+    /// VAMS-2023 §3.4.5 disallows overriding localparams via defparam or
+    /// instance parameter assignments, but does not explicitly mention paramset
+    /// assignments. Treating paramset assignments as overrides too is our
+    /// interpretation, not an explicit paramset-specific LRM prohibition.
+    ParamsetLocalparamTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+    },
     /// An instantiation's port-connection list has a different length than
     /// the instantiated module's port list (only checked for a fully
     /// positional connection list, where the count must match exactly).
@@ -186,6 +197,26 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         file_id: span.file,
                         range: span.range.into(),
                         message: format!("'{base}' does not name a module in this file"),
+                    }])
+            }
+            DefDiagnostic::ParamsetLocalparamTarget { ast_id, paramset, module, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to localparam '{target}' of module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "module localparams cannot be assigned through a paramset"
+                            .to_owned(),
                     }])
             }
             DefDiagnostic::InstancePortCountMismatch {
