@@ -386,11 +386,13 @@ impl_from_typed! (
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum ParamsetItem {
     Parameter(ItemTreeId<Param>),
+    AliasParameter(ItemTreeId<AliasParam>),
     Assignment(ItemTreeId<ParamsetAssign>),
 }
 
 impl_from_typed! (
     Parameter(ItemTreeId<Param>),
+    AliasParameter(ItemTreeId<AliasParam>),
     Assignment(ItemTreeId<ParamsetAssign>) for ParamsetItem
 );
 

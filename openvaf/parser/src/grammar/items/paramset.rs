@@ -5,8 +5,8 @@ const PARAMSET_RECOVERY_SET: TokenSet = ITEM_RECOVERY_SET.union(TokenSet::unique
 
 pub(crate) fn paramset(p: &mut Parser, m: Marker) {
     p.bump(PARAMSET_KW);
-    name_r(p, TokenSet::new(&[IDENT, T![;], PARAMETER_KW, ENDPARAMSET_KW]));
-    name_ref_r(p, TokenSet::new(&[T![;], PARAMETER_KW, ENDPARAMSET_KW]));
+    name_r(p, TokenSet::new(&[IDENT, T![;], PARAMETER_KW, ALIASPARAM_KW, ENDPARAMSET_KW]));
+    name_ref_r(p, TokenSet::new(&[T![;], PARAMETER_KW, ALIASPARAM_KW, ENDPARAMSET_KW]));
     p.expect(T![;]);
     paramset_items(p);
     p.expect(ENDPARAMSET_KW);
@@ -14,8 +14,12 @@ pub(crate) fn paramset(p: &mut Parser, m: Marker) {
 }
 
 fn paramset_items(p: &mut Parser) {
-    let item_recovery =
-        PARAMSET_RECOVERY_SET.union(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW, T![.]]));
+    let item_recovery = PARAMSET_RECOVERY_SET.union(TokenSet::new(&[
+        PARAMETER_KW,
+        LOCALPARAM_KW,
+        ALIASPARAM_KW,
+        T![.],
+    ]));
     while !p.at_ts(PARAMSET_RECOVERY_SET) {
         let m = p.start();
         let has_attrs = p.at(T!["(*"]);
@@ -25,9 +29,10 @@ fn paramset_items(p: &mut Parser) {
             PARAMETER_KW | LOCALPARAM_KW => {
                 parameter_decl(p, m, item_recovery);
             }
+            ALIASPARAM_KW => module::alias_parameter_decl(p, m),
             T![.] if has_attrs => {
                 // VAMS-2023 Syntax 6-4 forbids attributes before dot assignments.
-                p.error(p.unexpected_tokens_msg(vec![PARAMETER_KW, LOCALPARAM_KW]));
+                p.error(p.unexpected_tokens_msg(vec![PARAMETER_KW, LOCALPARAM_KW, ALIASPARAM_KW]));
                 m.complete(p, ERROR);
             }
             T![.] => {

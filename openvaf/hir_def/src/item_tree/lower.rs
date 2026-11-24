@@ -992,6 +992,7 @@ impl Ctx {
             match_ast! {
                 match item {
                     ast::ParamDecl(param) => self.lower_param(param, &mut items),
+                    ast::AliasParam(alias) => self.lower_alias_param(alias, &mut items),
                     ast::ParamsetAssign(assign) => self.lower_paramset_assign(assign, &mut items),
                     _ => (),
                 }

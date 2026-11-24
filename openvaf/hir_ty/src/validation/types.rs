@@ -356,7 +356,7 @@ impl TypeValidationCtx<'_> {
                 ParamsetItem::Assignment(assignment) => {
                     self.verify_paramset_assignment(paramset, scope, assignment)
                 }
-                ParamsetItem::Parameter(_) => (),
+                ParamsetItem::Parameter(_) | ParamsetItem::AliasParameter(_) => (),
             }
         }
     }

@@ -1,0 +1,10 @@
+module base;
+    parameter real r = 1;
+endmodule
+
+paramset ps base;
+    parameter real width = 2;
+    aliasparam alias_width = width;
+    aliasparam multiplier = $mfactor;
+    .r = width;
+endparamset
