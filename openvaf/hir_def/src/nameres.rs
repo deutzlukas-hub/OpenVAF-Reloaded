@@ -297,6 +297,7 @@ scope_item_kinds! {
 pub enum ScopeOrigin {
     Root,
     Module(ModuleId),
+    Paramset(ParamsetId),
     // Nature(NatureId),
     // Discipline(DisciplineId),
     Block(BlockId),
@@ -307,6 +308,7 @@ pub type LocalScopeId = Idx<Scope>;
 
 impl_from_typed! {
     Module(ModuleId),
+    Paramset(ParamsetId),
     // Nature(NatureId),
     // Discipline(DisciplineId),
     Block(BlockId),
@@ -445,6 +447,7 @@ impl DefMap {
 
         scope = match decl {
             ScopeDefItem::ModuleId(module) => module.lookup(db).scope.local_scope,
+            ScopeDefItem::ParamsetId(paramset) => paramset.lookup(db).scope.local_scope,
 
             ScopeDefItem::BlockId(block) => match db.block_def_map(block) {
                 Some(block_map) => {

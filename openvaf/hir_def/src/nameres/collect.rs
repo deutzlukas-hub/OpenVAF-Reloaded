@@ -299,6 +299,7 @@ impl DefCollector<'_> {
         // the same file (module declaration order is not significant in
         // Verilog-A, unlike this collector's original single forward pass).
         let mut modules = Vec::new();
+        let mut paramsets = Vec::new();
         for item in &*self.tree.top_level {
             match *item {
                 RootItem::Module(module) => {
@@ -306,15 +307,8 @@ impl DefCollector<'_> {
                     modules.push((module, module_id, scope));
                 }
                 RootItem::Paramset(paramset) => {
-                    let id = ParamsetLoc {
-                        scope: ScopeId {
-                            root_file: self.root_file,
-                            local_scope: root_scope,
-                            src: self.map.src,
-                        },
-                        id: paramset,
-                    }
-                    .intern(self.db);
+                    let id = ParamsetLoc { scope: self.next_scope(), id: paramset }.intern(self.db);
+                    let scope = self.new_scope(ScopeOrigin::Paramset(id), root_scope);
                     let name = self.tree[paramset].name.clone();
                     // Duplicates are invalid until overload resolution is supported.
                     // Keep the first definition available for root lookup.
@@ -325,8 +319,9 @@ impl DefCollector<'_> {
                             name,
                         });
                     } else {
-                        self.insert_decl(root_scope, name, id);
+                        self.insert_scope(root_scope, scope, name, id);
                     }
+                    paramsets.push((paramset, scope));
                 }
                 RootItem::Nature(nature) => {
                     let id = NatureLoc { root_file: self.root_file, id: nature }.intern(self.db);
@@ -362,6 +357,9 @@ impl DefCollector<'_> {
         self.check_instantiation_cycles(&modules);
         for &(item_tree, module_id, scope) in &modules {
             self.collect_module_items(item_tree, module_id, scope, root_scope);
+        }
+        for &(item_tree, scope) in &paramsets {
+            self.collect_paramset_items(item_tree, scope);
         }
         self.check_paramset_assignment_targets(root_scope);
     }
@@ -603,6 +601,20 @@ impl DefCollector<'_> {
                     let first_for_unit = seen_instantiations.insert((inst.ast_id, inst.unit_idx));
                     self.collect_instantiation(id, scope, root_scope, first_for_unit);
                 }
+            }
+        }
+    }
+
+    fn collect_paramset_items(&mut self, item_tree: ItemTreeId<Paramset>, scope: LocalScopeId) {
+        for item in &self.tree[item_tree].items {
+            match *item {
+                ParamsetItem::Parameter(id) => {
+                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                }
+                ParamsetItem::AliasParameter(id) => {
+                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                }
+                ParamsetItem::Assignment(_) => (),
             }
         }
     }

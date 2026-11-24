@@ -328,6 +328,7 @@ impl From<inference::BranchWrite> for BranchWrite {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
     Module(Module),
+    Paramset(hir_def::ParamsetId),
     Block(Block),
     Function(Function),
 }
@@ -337,6 +338,10 @@ impl Scope {
         match self {
             Scope::Module(module) => {
                 let id = module.lookup(db);
+                (id.scope.local_scope, id.def_map(db))
+            }
+            Scope::Paramset(paramset) => {
+                let id = paramset.lookup(db);
                 (id.scope.local_scope, id.def_map(db))
             }
             Scope::Block(block) => {
@@ -350,7 +355,7 @@ impl Scope {
         }
     }
 
-    /// Iterates over all child modules.
+    /// Iterates over child scopes.
     pub fn children(self, db: &CompilationDB) -> Vec<Scope> {
         let (scope, def_map) = self.def_map_and_scope(db);
         def_map[scope]
@@ -361,13 +366,14 @@ impl Scope {
                     unreachable!("Root scope can not be a child scope")
                 }
                 hir_def::nameres::ScopeOrigin::Module(id) => Scope::Module(Module { id }),
+                hir_def::nameres::ScopeOrigin::Paramset(id) => Scope::Paramset(id),
                 hir_def::nameres::ScopeOrigin::Block(id) => Scope::Block(Block { id }),
                 hir_def::nameres::ScopeOrigin::Function(id) => Scope::Function(Function { id }),
             })
             .collect()
     }
 
-    /// Iterates over all child modules.
+    /// Iterates over declarations in this scope.
     pub fn declarations(self, db: &CompilationDB) -> Vec<(Name, ScopeDef)> {
         let (scope, def_map) = self.def_map_and_scope(db);
         def_map[scope]

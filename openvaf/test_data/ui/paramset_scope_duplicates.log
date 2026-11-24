@@ -1,0 +1,8 @@
+error: 'width' was already declared in this scope
+  --> /paramset_scope_duplicates.va:7:5
+  |
+6 |     parameter real width = 2;
+  |                    --------- help 'width' was first declared here
+7 |     aliasparam width = $mfactor;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
