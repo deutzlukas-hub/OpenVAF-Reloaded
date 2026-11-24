@@ -424,6 +424,7 @@ impl DefCollector<'_> {
                             target: assignment.name.clone(),
                         });
                     }
+                    Some(ScopeDefItem::ParamId(_)) => {}
                     Some(ScopeDefItem::VarId(variable)) => {
                         let var = &self.tree[variable.lookup(self.db).id];
                         // Keep this in sync with ModuleInfo::collect's normal
@@ -441,7 +442,11 @@ impl DefCollector<'_> {
                             );
                         }
                     }
-                    Ok(ScopeDefItem::ParamSysFun(_)) => {}
+                    Some(ScopeDefItem::ParamSysFun(_)) => {}
+                    // §3.4.7 defines aliasparam names as override aliases;
+                    // do not call them unknown. Paramset eligibility and the
+                    // aliased destination still need separate validation.
+                    Some(ScopeDefItem::AliasParamId(_)) => {}
                     _ if assignment.name.is_sysfun() => {
                         self.map.diagnostics.push(DefDiagnostic::UnknownParamsetSystemParameter {
                             ast_id: assignment.ast_id.into(),
@@ -449,9 +454,23 @@ impl DefCollector<'_> {
                             target: assignment.name.clone(),
                         });
                     }
-                    // Module parameters and described/unit-annotated module variables
-                    // are valid targets. Ordinary unknown names are deferred.
-                    _ => {}
+                    None => {
+                        self.map.diagnostics.push(DefDiagnostic::UnknownParamsetAssignmentTarget {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            module: paramset.base.clone(),
+                            target: assignment.name.clone(),
+                        });
+                    }
+                    Some(other) => {
+                        self.map.diagnostics.push(DefDiagnostic::InvalidParamsetAssignmentTarget {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            module: paramset.base.clone(),
+                            target: assignment.name.clone(),
+                            kind: other.item_kind(),
+                        });
+                    }
                 }
             }
         }

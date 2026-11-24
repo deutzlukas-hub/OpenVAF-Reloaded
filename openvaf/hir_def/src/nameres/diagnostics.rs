@@ -90,6 +90,21 @@ pub enum DefDiagnostic {
         paramset: Name,
         target: Name,
     },
+    /// A paramset dot target has no declaration in the associated module.
+    UnknownParamsetAssignmentTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+    },
+    /// A paramset dot target names a declaration that cannot be assigned.
+    InvalidParamsetAssignmentTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+        kind: &'static str,
+    },
     /// An instantiation's port-connection list has a different length than
     /// the instantiated module's port list (only checked for a fully
     /// positional connection list, where the count must match exactly).
@@ -273,6 +288,50 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         message: format!(
                             "'{target}' is not one of the six module system parameters"
                         ),
+                    }])
+            }
+            DefDiagnostic::UnknownParamsetAssignmentTarget { ast_id, paramset, module, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' has unknown assignment target '{target}' in module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("module '{module}' does not declare '{target}'"),
+                    }])
+            }
+            DefDiagnostic::InvalidParamsetAssignmentTarget {
+                ast_id,
+                paramset,
+                module,
+                target,
+                kind,
+            } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to {kind} '{target}' of module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{target}' is a {kind}, not an assignable target"),
                     }])
             }
             DefDiagnostic::InstancePortCountMismatch {
