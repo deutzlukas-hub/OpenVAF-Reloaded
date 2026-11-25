@@ -1,0 +1,20 @@
+module base;
+    parameter real r = 1;
+    parameter integer count = 1;
+    localparam integer fixed = 1;
+    aliasparam real_alias = r;
+    aliasparam count_alias = count;
+    aliasparam chained = count_alias;
+    aliasparam forward = later;
+    aliasparam later = r;
+    aliasparam blocked = fixed;
+endmodule
+
+paramset ps base;
+    parameter real width = 2;
+    .real_alias = width * 2;
+    .count_alias = "wrong";
+    .chained = "also wrong";
+    .forward = "wrong real";
+    .blocked = "not an override";
+endparamset

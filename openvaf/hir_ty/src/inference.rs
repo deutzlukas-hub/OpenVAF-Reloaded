@@ -118,6 +118,12 @@ impl InferenceResult {
                     {
                         Some(db.param_ty(parameter))
                     }
+                    Some(ScopeDefItem::AliasParamId(alias)) => match db.resolve_alias(alias) {
+                        Some(Alias::Param(parameter)) if !db.param_data(parameter).is_local => {
+                            Some(db.param_ty(parameter))
+                        }
+                        _ => None,
+                    },
                     _ => None,
                 }
             }

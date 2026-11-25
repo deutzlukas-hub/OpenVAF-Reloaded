@@ -1,0 +1,24 @@
+error: paramset 'ps' cannot assign to localparam 'fixed' through alias 'blocked'
+   --> /paramset_alias_value_types.va:19:6
+   |
+19 |     .blocked = "not an override";
+   |      ^^^^^^^ alias 'blocked' resolves to a non-overridable localparam
+
+error: type mismatch: expected integer value but found string literal
+   --> /paramset_alias_value_types.va:16:20
+   |
+16 |     .count_alias = "wrong";
+   |                    ^^^^^^^ expected integer value
+
+error: type mismatch: expected integer value but found string literal
+   --> /paramset_alias_value_types.va:17:16
+   |
+17 |     .chained = "also wrong";
+   |                ^^^^^^^^^^^^ expected integer value
+
+error: type mismatch: expected real value but found string literal
+   --> /paramset_alias_value_types.va:18:16
+   |
+18 |     .forward = "wrong real";
+   |                ^^^^^^^^^^^^ expected real value
+
