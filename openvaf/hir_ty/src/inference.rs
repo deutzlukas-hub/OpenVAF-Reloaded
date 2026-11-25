@@ -122,8 +122,10 @@ impl InferenceResult {
                         Some(Alias::Param(parameter)) if !db.param_data(parameter).is_local => {
                             Some(db.param_ty(parameter))
                         }
+                        Some(Alias::ParamSysFun(_)) => Some(Type::Real),
                         _ => None,
                     },
+                    Some(ScopeDefItem::ParamSysFun(_)) => Some(Type::Real),
                     Some(ScopeDefItem::VarId(variable)) => {
                         let loc = variable.lookup(db.upcast());
                         let ast_id_map = db.ast_id_map(loc.scope.root_file);

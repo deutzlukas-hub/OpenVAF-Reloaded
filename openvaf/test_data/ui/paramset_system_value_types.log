@@ -1,0 +1,18 @@
+error: paramset 'ps' has invalid system-parameter target '$temperature'
+  --> /paramset_system_value_types.va:9:6
+  |
+9 |     .$temperature = "not a module parameter";
+  |      ^^^^^^^^^^^^ '$temperature' is not one of the six module system parameters
+
+error: type mismatch: expected real value but found string literal
+  --> /paramset_system_value_types.va:7:19
+  |
+7 |     .$xposition = "wrong position";
+  |                   ^^^^^^^^^^^^^^^^ expected real value
+
+error: type mismatch: expected real value but found string literal
+  --> /paramset_system_value_types.va:8:14
+  |
+8 |     .scale = "wrong scale";
+  |              ^^^^^^^^^^^^^ expected real value
+
