@@ -309,6 +309,7 @@ impl DefCollector<'_> {
                 RootItem::Paramset(paramset) => {
                     let id = ParamsetLoc { scope: self.next_scope(), id: paramset }.intern(self.db);
                     let scope = self.new_scope(ScopeOrigin::Paramset(id), root_scope);
+                    insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
                     let name = self.tree[paramset].name.clone();
                     // Duplicates are invalid until overload resolution is supported.
                     // Keep the first definition available for root lookup.

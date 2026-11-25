@@ -343,23 +343,33 @@ impl TypeValidationCtx<'_> {
     }
 
     fn verify_paramset(&mut self, paramset: ParamsetId) {
-        let data = &self.tree[paramset.lookup(self.db.upcast()).id];
+        let loc = paramset.lookup(self.db.upcast());
+        let scope = loc.scope.local_scope;
+
+        for item in self.def_map[scope].declarations.values() {
+            match item {
+                ScopeDefItem::AliasParamId(alias) => self.verify_alias(*alias),
+                _ => (),
+            }
+        }
+        let data = &self.tree[loc.id];
         let Ok(module) =
             self.def_map.resolve_local_item_in_scope::<ModuleId>(self.def_map.root(), &data.base)
         else {
             // Name resolution has already reported an invalid base.
             return;
         };
-        let scope = module.lookup(self.db.upcast()).scope.local_scope;
+        let module_scope = module.lookup(self.db.upcast()).scope.local_scope;
         for item in &data.items {
             match *item {
                 ParamsetItem::Assignment(assignment) => {
-                    self.verify_paramset_assignment(paramset, scope, assignment)
+                    self.verify_paramset_assignment(paramset, module_scope, assignment)
                 }
                 ParamsetItem::Parameter(_) | ParamsetItem::AliasParameter(_) => (),
             }
         }
     }
+
 
     fn verify_paramset_assignment(
         &mut self,
