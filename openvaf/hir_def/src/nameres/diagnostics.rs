@@ -265,7 +265,7 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
-                        message: "only module output variables are valid dot-assignment targets"
+                        message: "only module output variables can be assigned through a paramset"
                             .to_owned(),
                     }])
             }

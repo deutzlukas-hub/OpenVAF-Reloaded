@@ -2,7 +2,7 @@ error: paramset 'ps' cannot assign to non-output variable 'internal' of module '
    --> /paramset_output_value_types.va:13:6
    |
 13 |     .internal = "not an output";
-   |      ^^^^^^^^ only module output variables are valid dot-assignment targets
+   |      ^^^^^^^^ only module output variables can be assigned through a paramset
 
 error: type mismatch: expected real value but found string literal
    --> /paramset_output_value_types.va:11:17

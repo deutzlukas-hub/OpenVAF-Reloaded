@@ -2,5 +2,5 @@ error: paramset 'ps' cannot assign to non-output variable 'internal' of module '
   --> /paramset_output_targets.va:4:6
   |
 4 |     .internal = 3;
-  |      ^^^^^^^^ only module output variables are valid dot-assignment targets
+  |      ^^^^^^^^ only module output variables can be assigned through a paramset
 
