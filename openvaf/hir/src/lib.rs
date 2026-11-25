@@ -18,12 +18,13 @@ use basedb::{BaseDB, FileId};
 pub use hir_def::body::{ConstraintValue, ParamConstraint};
 use hir_def::db::HirDefDB;
 pub use hir_def::expr::CaseCond;
+use hir_def::item_tree::ParamsetItem;
 pub use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem};
 use hir_def::{
     AliasParamId, BlockId, BlockLoc, BranchId, DefWithBodyId, DisciplineId, EventId, FunctionId,
-    LocalFunctionArgId, Lookup, ModuleBodyKind, ModuleId, ModuleLoc, NatureAttrId, NatureId,
-    NodeId, ParamId, ParamsetId, VarId,
+    Intern, LocalFunctionArgId, Lookup, ModuleBodyKind, ModuleId, ModuleLoc, NatureAttrId,
+    NatureId, NodeId, ParamId, ParamsetAssignId, ParamsetAssignLoc, ParamsetId, VarId,
 };
 pub use hir_def::{BuiltIn, Case, Literal, ParamSysFun, Path, Type};
 pub use hir_ty::builtin;
@@ -224,6 +225,40 @@ impl Paramset {
         map.resolve_local_item_in_scope::<ModuleId>(map.root(), &tree[loc.id].base)
             .ok()
             .map(|id| Module { id })
+    }
+
+    /// Dot-assignments in source order; parameter and alias declarations are excluded.
+    pub fn assignments(self, db: &CompilationDB) -> Vec<ParamsetAssignment> {
+        let loc = self.id.lookup(db);
+        db.item_tree(loc.scope.root_file)[loc.id]
+            .items
+            .iter()
+            .filter_map(|item| match *item {
+                ParamsetItem::Assignment(id) => Some(ParamsetAssignment {
+                    id: ParamsetAssignLoc { paramset: self.id, id }.intern(db),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParamsetAssignment {
+    id: ParamsetAssignId,
+}
+
+impl ParamsetAssignment {
+    /// The written target name, not yet a resolved module declaration.
+    pub fn target_name(self, db: &CompilationDB) -> String {
+        let loc = self.id.lookup(db);
+        let paramset = loc.paramset.lookup(db);
+        db.item_tree(paramset.scope.root_file)[loc.id].name.to_string()
+    }
+
+    /// The independently lowered and type-checked right-hand expression.
+    pub fn value(self, db: &CompilationDB) -> Body {
+        Body::new(self.id.into(), db)
     }
 }
 
