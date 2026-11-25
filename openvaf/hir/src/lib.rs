@@ -227,6 +227,11 @@ impl Paramset {
             .map(|id| Module { id })
     }
 
+    /// Parameters, localparams, and aliases declared by this paramset
+    pub fn declarations(self, db: &CompilationDB) -> Vec<(Name, ScopeDef)> {
+        Scope::Paramset(self.id).declarations(db)
+    }
+
     /// Dot-assignments in source order; parameter and alias declarations are excluded.
     pub fn assignments(self, db: &CompilationDB) -> Vec<ParamsetAssignment> {
         let loc = self.id.lookup(db);
