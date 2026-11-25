@@ -96,22 +96,7 @@ impl TypeValidationCtx<'_> {
                 _ => (),
             }
         }
-        let data = &self.tree[loc.id];
-        let Ok(module) =
-            self.def_map.resolve_local_item_in_scope::<ModuleId>(self.def_map.root(), &data.base)
-        else {
-            // Name resolution has already reported an invalid base.
-            return;
-        };
-        let module_scope = module.lookup(self.db.upcast()).scope.local_scope;
-        for item in &data.items {
-            match *item {
-                ParamsetItem::Assignment(assignment) => {
-                    self.verify_paramset_assignment(paramset, module_scope, assignment)
-                }
-                ParamsetItem::Parameter(_) | ParamsetItem::AliasParameter(_) => (),
-            }
-        }
+        self.verify_paramset_assignments(paramset);
     }
 
     fn resolve_node(
@@ -393,6 +378,24 @@ impl TypeValidationCtx<'_> {
                 assignment.name.clone(),
                 target,
             ));
+        }
+    }
+
+    fn verify_paramset_assignments(&mut self, paramset: ParamsetId) {
+        let data = &self.tree[paramset.lookup(self.db.upcast()).id];
+        // An invalid base has no module scope to check assignments against.
+        if let Ok(module) =
+            self.def_map.resolve_local_item_in_scope::<ModuleId>(self.def_map.root(), &data.base)
+        {
+            let module_scope = module.lookup(self.db.upcast()).scope.local_scope;
+            for item in &data.items {
+                match *item {
+                    ParamsetItem::Assignment(assignment) => {
+                        self.verify_paramset_assignment(paramset, module_scope, assignment)
+                    }
+                    ParamsetItem::Parameter(_) | ParamsetItem::AliasParameter(_) => (),
+                }
+            }
         }
     }
 }
