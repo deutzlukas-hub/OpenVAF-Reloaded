@@ -16,7 +16,7 @@ use crate::{
     DisciplineAttrId, DisciplineAttrLoc, DisciplineId, DisciplineLoc, EventId, EventLoc,
     FunctionArgId, FunctionArgLoc, FunctionId, FunctionLoc, InstantiationId, InstantiationLoc,
     ModuleId, ModuleLoc, NatureAttrId, NatureAttrLoc, NatureId, NatureLoc, NodeId, NodeLoc,
-    ParamId, ParamLoc, ParamsetId, ParamsetLoc, VarId, VarLoc,
+    ParamId, ParamLoc, ParamsetAssignId, ParamsetAssignLoc, ParamsetId, ParamsetLoc, VarId, VarLoc,
 };
 
 #[salsa::query_group(InternDatabase)]
@@ -25,6 +25,8 @@ pub trait InternDB: BaseDB {
     fn intern_module(&self, loc: ModuleLoc) -> ModuleId;
     #[salsa::interned]
     fn intern_paramset(&self, loc: ParamsetLoc) -> ParamsetId;
+    #[salsa::interned]
+    fn intern_paramset_assign(&self, loc: ParamsetAssignLoc) -> ParamsetAssignId;
     #[salsa::interned]
     fn intern_param(&self, loc: ParamLoc) -> ParamId;
     #[salsa::interned]

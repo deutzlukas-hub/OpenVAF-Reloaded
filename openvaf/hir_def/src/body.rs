@@ -69,6 +69,29 @@ impl Body {
                 let (body, sm, _) = db.param_body_with_sourcemap(param);
                 return (body, sm);
             }
+            DefWithBodyId::ParamsetAssignId(id) => {
+                let loc = id.lookup(db);
+                let scope = loc.paramset.lookup(db).scope;
+                let ast_id = tree[loc.id].ast_id;
+                let ast = ast_id_map.get(ast_id).to_node(ast.syntax());
+                let mut ctx = LowerCtx {
+                    db,
+                    source_map: &mut source_map,
+                    body: &mut body,
+                    ast_id_map: &ast_id_map,
+                    curr_scope: (scope, ast_id.into()),
+                    registry: &registry,
+                    genvar_names: Vec::new(),
+                    bus_names: Vec::new(),
+                    module: None,
+                    genvars: Vec::new(),
+                };
+                if let Some(value) = ast.val() {
+                    let expr = ctx.collect_expr(value);
+                    let stmt = ctx.alloc_stmt_desugared(Stmt::Expr(expr));
+                    body.entry_stmts = vec![stmt].into_boxed_slice();
+                }
+            }
             DefWithBodyId::ModuleId { kind, module } => {
                 let ModuleLoc { scope, id: item_tree } = module.lookup(db);
 

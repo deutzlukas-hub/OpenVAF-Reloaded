@@ -226,6 +226,18 @@ pub type ParamsetLoc = ItemLoc<item_tree::Paramset>;
 impl_intern!(ParamsetId, ParamsetLoc, intern_paramset, lookup_intern_paramset);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParamsetAssignLoc {
+    pub paramset: ParamsetId,
+    pub id: ItemTreeId<item_tree::ParamsetAssign>,
+}
+impl_intern!(
+    ParamsetAssignId,
+    ParamsetAssignLoc,
+    intern_paramset_assign,
+    lookup_intern_paramset_assign
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisciplineLoc {
     pub root_file: FileId,
     pub id: ItemTreeId<Discipline>,
@@ -428,6 +440,7 @@ pub enum ModuleBodyKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DefWithBodyId {
     ParamId(ParamId),
+    ParamsetAssignId(ParamsetAssignId),
     ModuleId { kind: ModuleBodyKind, module: ModuleId },
     FunctionId(FunctionId),
     VarId(VarId),
@@ -438,8 +451,11 @@ pub enum DefWithBodyId {
 impl DefWithBodyId {
     pub fn file(self, db: &dyn HirDefDB) -> FileId {
         match self {
-            DefWithBodyId::ParamId(id) => id.lookup(db).scope.root_file,
             DefWithBodyId::ModuleId { module, .. } => module.lookup(db).scope.root_file,
+            DefWithBodyId::ParamId(id) => id.lookup(db).scope.root_file,
+            DefWithBodyId::ParamsetAssignId(id) => {
+                id.lookup(db).paramset.lookup(db).scope.root_file
+            }
             DefWithBodyId::FunctionId(id) => id.lookup(db).scope.root_file,
             DefWithBodyId::VarId(id) => id.lookup(db).scope.root_file,
             DefWithBodyId::NatureAttrId(id) => id.lookup(db).nature.lookup(db).root_file,
@@ -448,7 +464,7 @@ impl DefWithBodyId {
     }
 }
 
-impl_from!(ParamId, FunctionId,VarId,NatureAttrId,DisciplineAttrId for DefWithBodyId);
+impl_from!(ParamId, ParamsetAssignId, FunctionId,VarId,NatureAttrId,DisciplineAttrId for DefWithBodyId);
 impl TryFrom<ScopeDefItem> for DefWithBodyId {
     type Error = ();
     fn try_from(src: ScopeDefItem) -> Result<DefWithBodyId, ()> {

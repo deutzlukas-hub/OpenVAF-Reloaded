@@ -1,0 +1,12 @@
+error: 'missing_value' was not found in the current scope
+   --> /paramset_assignment_values.va:12:13
+   |
+12 |     .gain = missing_value;
+   |             ^^^^^^^^^^^^^ not found
+
+error: 'missing_offset' was not found in the current scope
+   --> /paramset_assignment_values.va:13:15
+   |
+13 |     .offset = missing_offset;
+   |               ^^^^^^^^^^^^^^ not found
+
