@@ -23,7 +23,7 @@ use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem};
 use hir_def::{
     AliasParamId, BlockId, BlockLoc, BranchId, DefWithBodyId, DisciplineId, EventId, FunctionId,
     LocalFunctionArgId, Lookup, ModuleBodyKind, ModuleId, ModuleLoc, NatureAttrId, NatureId,
-    NodeId, ParamId, VarId,
+    NodeId, ParamId, ParamsetId, VarId,
 };
 pub use hir_def::{BuiltIn, Case, Literal, ParamSysFun, Path, Type};
 pub use hir_ty::builtin;
@@ -109,6 +109,19 @@ impl CompilationUnit {
             .collect()
     }
 
+    /// Enumerates named paramsets separately from their associated modules.
+    pub fn paramsets(self, db: &CompilationDB) -> Vec<Paramset> {
+        let root_def_map = db.def_map(self.root_file);
+        root_def_map[root_def_map.entry()]
+            .declarations
+            .values()
+            .filter_map(|def| match *def {
+                ScopeDefItem::ParamsetId(id) => Some(Paramset { id }),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn ast(&self, db: &CompilationDB) -> attributes::AstCache {
         attributes::AstCache::new(db, self.root_file)
     }
@@ -189,6 +202,28 @@ impl Module {
     ) -> Result<Variable, PathResolveError> {
         let scope = self.id.lookup(db).scope;
         scope.resolve_item_path(db, path).map(|id| Variable { id })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Paramset {
+    id: ParamsetId,
+}
+
+impl Paramset {
+    pub fn name(self, db: &CompilationDB) -> String {
+        let loc = self.id.lookup(db);
+        db.item_tree(loc.scope.root_file)[loc.id].name.to_string()
+    }
+
+    /// The associated direct base module; invalid bases are diagnosed by the frontend.
+    pub fn base_module(self, db: &CompilationDB) -> Option<Module> {
+        let loc = self.id.lookup(db);
+        let tree = db.item_tree(loc.scope.root_file);
+        let map = db.def_map(loc.scope.root_file);
+        map.resolve_local_item_in_scope::<ModuleId>(map.root(), &tree[loc.id].base)
+            .ok()
+            .map(|id| Module { id })
     }
 }
 
