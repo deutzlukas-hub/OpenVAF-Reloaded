@@ -124,6 +124,20 @@ impl InferenceResult {
                         }
                         _ => None,
                     },
+                    Some(ScopeDefItem::VarId(variable)) => {
+                        let loc = variable.lookup(db.upcast());
+                        let ast_id_map = db.ast_id_map(loc.scope.root_file);
+                        let ast_id = loc.ast_id(db.upcast()).into();
+                        // Only module output variables are valid dot-assignment targets;
+                        // keep this in sync with paramset target validation.
+                        if ast_id_map.get_attr(ast_id, "desc").is_some()
+                            || ast_id_map.get_attr(ast_id, "units").is_some()
+                        {
+                            Some(db.var_data(variable).ty.clone())
+                        } else {
+                            None
+                        }
+                    }
                     _ => None,
                 }
             }
