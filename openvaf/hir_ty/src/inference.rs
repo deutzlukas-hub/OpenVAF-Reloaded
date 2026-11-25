@@ -25,7 +25,7 @@ use crate::builtin::{
     LIMIT_BUILTIN_FUNCTION, LIMIT_USER_FUNCTION, NATURE_ACCESS_BRANCH, NATURE_ACCESS_NODES,
     NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW,
 };
-use crate::db::{Alias, HirTyDB};
+use crate::db::{resolve_paramset_assignment_target, Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_real_fmt_spec;
 use crate::lower::{BranchTy, DisciplineAccess};
@@ -111,6 +111,16 @@ impl InferenceResult {
                     .infere_expr(body.entry_stmts[0], db.param_exprs(param).default)
                     .and_then(|ty| ty.to_value()),
             },
+            DefWithBodyId::ParamsetAssignId(id) => {
+                match resolve_paramset_assignment_target(db, id) {
+                    Some(ScopeDefItem::ParamId(parameter))
+                        if !db.param_data(parameter).is_local =>
+                    {
+                        Some(db.param_ty(parameter))
+                    }
+                    _ => None,
+                }
+            }
             DefWithBodyId::VarId(var) => Some(match db.var_data(var).ty.clone() {
                 // An array variable's desugared default is a scalar placeholder; check
                 // it against the element type rather than the array type.

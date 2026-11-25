@@ -1,0 +1,16 @@
+module base;
+    parameter real r = 1;
+    parameter real scaled = 1;
+    parameter integer count = 1;
+    parameter inferred = 1;
+    localparam integer fixed = 1;
+endmodule
+
+paramset ps base;
+    parameter real width = 2;
+    .r = width * 2;
+    .scaled = "wrong real";
+    .count = "wrong";
+    .inferred = "also wrong";
+    .fixed = "not an override";
+endparamset

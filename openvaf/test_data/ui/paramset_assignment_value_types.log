@@ -1,0 +1,24 @@
+error: paramset 'ps' cannot assign to localparam 'fixed' of module 'base'
+   --> /paramset_assignment_value_types.va:15:6
+   |
+15 |     .fixed = "not an override";
+   |      ^^^^^ module localparams cannot be assigned through a paramset
+
+error: type mismatch: expected real value but found string literal
+   --> /paramset_assignment_value_types.va:12:15
+   |
+12 |     .scaled = "wrong real";
+   |               ^^^^^^^^^^^^ expected real value
+
+error: type mismatch: expected integer value but found string literal
+   --> /paramset_assignment_value_types.va:13:14
+   |
+13 |     .count = "wrong";
+   |              ^^^^^^^ expected integer value
+
+error: type mismatch: expected integer value but found string literal
+   --> /paramset_assignment_value_types.va:14:17
+   |
+14 |     .inferred = "also wrong";
+   |                 ^^^^^^^^^^^^ expected integer value
+
