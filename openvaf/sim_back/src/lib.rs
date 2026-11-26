@@ -4,6 +4,7 @@ use lasso::Rodeo;
 use mir::Function;
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
+pub use paramset_info::{collect_paramsets, ParamsetInfo};
 use stdx::impl_debug_display;
 
 use crate::context::{Context, OptimiziationStage};
@@ -18,6 +19,7 @@ pub mod init;
 mod module_info;
 pub mod node_collapse;
 mod noise;
+mod paramset_info;
 mod topology;
 
 mod util;
@@ -242,7 +244,7 @@ impl<'a> CompiledModule<'a> {
             .filter_map(|(param, info)| info.is_instance.then_some(*param))
             .collect();
         // Add initialization of instance parameters
-        init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params);
+        init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params, &[]);
 
         // Model setup MIR
         let mut model_param_setup = Function::default();
