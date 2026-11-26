@@ -1,3 +1,4 @@
+use hir::diagnostics::sink::Buffer;
 use hir::diagnostics::ConsoleSink;
 use hir::CompilationDB;
 use indoc::indoc;
@@ -22,6 +23,13 @@ fn collects_paramsets_without_changing_module_collection() {
     assert_eq!(paramsets.len(), 1);
     assert_eq!(paramsets[0].paramset.name(&db), "narrow");
     assert_eq!(paramsets[0].base_module.name(&db), "resistor");
+    assert_eq!(
+        paramsets[0].params.iter().map(|param| param.name(&db)).collect::<Vec<_>>(),
+        ["width"]
+    );
+    assert_eq!(paramsets[0].assignments.len(), 1);
+    assert_eq!(paramsets[0].assignments[0].0.name(&db), "r");
+    assert_eq!(paramsets[0].assignments[0].1.target_name(&db), "r");
 }
 
 #[test]
@@ -39,4 +47,90 @@ fn rejects_paramsets_without_a_direct_module_base() {
     .unwrap();
 
     assert!(super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).is_none());
+}
+
+#[test]
+fn accepts_assignments_to_base_parameters_and_their_aliases() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            parameter real r = 1;
+            aliasparam resistance = r;
+        endmodule
+        paramset ps base;
+            .resistance = 2;
+        endparamset
+    "#})
+    .unwrap();
+
+    let paramsets = super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    assert_eq!(paramsets[0].assignments.len(), 1);
+    assert_eq!(paramsets[0].assignments[0].0.name(&db), "r");
+    assert_eq!(paramsets[0].assignments[0].1.target_name(&db), "resistance");
+}
+
+#[test]
+fn rejects_assignments_to_the_same_parameter_through_an_alias() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            parameter real r = 1;
+            aliasparam resistance = r;
+        endmodule
+        paramset ps base;
+            .r = 2;
+            .resistance = 3;
+        endparamset
+    "#})
+    .unwrap();
+    let mut output = Buffer::no_color();
+    {
+        let mut sink = ConsoleSink::buffer(&db, &mut output);
+        assert!(super::collect_paramsets(&db, &mut sink).is_none());
+    }
+    let output = String::from_utf8(output.into_inner()).unwrap();
+    assert!(output.contains("paramset 'ps'"), "{output}");
+    assert!(output.contains("r"), "{output}");
+    assert!(output.contains("assigned more than once"), "{output}");
+}
+
+#[test]
+fn rejects_output_variable_assignments_during_backend_collection() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            (* desc="observable" *) real result;
+        endmodule
+        paramset ps base;
+            .result = 2;
+        endparamset
+    "#})
+    .unwrap();
+    let mut output = Buffer::no_color();
+    {
+        let mut sink = ConsoleSink::buffer(&db, &mut output);
+        assert!(super::collect_paramsets(&db, &mut sink).is_none());
+    }
+    let output = String::from_utf8(output.into_inner()).unwrap();
+    assert!(output.contains("paramset 'ps'"), "{output}");
+    assert!(output.contains("result"), "{output}");
+    assert!(output.contains("not yet supported"), "{output}");
+}
+
+#[test]
+fn rejects_system_parameter_assignments_during_backend_collection() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+        endmodule
+        paramset ps base;
+            .$mfactor = 2;
+        endparamset
+    "#})
+    .unwrap();
+    let mut output = Buffer::no_color();
+    {
+        let mut sink = ConsoleSink::buffer(&db, &mut output);
+        assert!(super::collect_paramsets(&db, &mut sink).is_none());
+    }
+    let output = String::from_utf8(output.into_inner()).unwrap();
+    assert!(output.contains("paramset 'ps'"), "{output}");
+    assert!(output.contains("$mfactor"), "{output}");
+    assert!(output.contains("not yet supported"), "{output}");
 }
