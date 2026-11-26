@@ -1,10 +1,18 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasherDefault;
 
+use ahash::AHashSet;
 use hir::diagnostics::{BaseDB, ConsoleSink, Diagnostic, FileId, Report};
 use hir::{
-    CompilationDB, CompilationUnit, DiagnosticSink, Module, Parameter, Paramset,
+    CompilationDB, CompilationUnit, DiagnosticSink, Module, ParamSysFun, Parameter, Paramset,
     ParamsetAssignment, ResolvedAliasParameter, Scope, ScopeDef,
 };
+use indexmap::IndexMap;
+use rustc_hash::FxHasher;
+use smol_str::SmolStr;
+use syntax::AstNode;
+
+use crate::module_info::ParamInfo;
 
 pub fn collect_paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<ParamsetInfo>> {
     let cu = db.compilation_unit();
@@ -26,7 +34,8 @@ pub fn collect_paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<V
 pub struct ParamsetInfo {
     pub paramset: Paramset,
     pub base_module: Module,
-    pub params: Vec<Parameter>,
+    pub params: IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
+    pub sys_fun_alias: IndexMap<ParamSysFun, Vec<SmolStr>, BuildHasherDefault<FxHasher>>,
     pub assignments: Vec<(Parameter, ParamsetAssignment)>,
 }
 
@@ -38,14 +47,40 @@ impl ParamsetInfo {
         sink: &mut ConsoleSink,
     ) -> Self {
         let base_module = paramset.base_module(db).expect("paramset base validated by frontend");
-        let params = paramset
-            .declarations(db)
-            .into_iter()
-            .filter_map(|(_, declaration)| match declaration {
-                ScopeDef::Parameter(param) => Some(param),
-                _ => None,
-            })
-            .collect();
+        let mut params: IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>> =
+            IndexMap::default();
+        let mut sys_fun_alias: IndexMap<ParamSysFun, Vec<SmolStr>, BuildHasherDefault<FxHasher>> =
+            IndexMap::default();
+        let ast = cu.ast(db);
+        let mut resolved_attrs = AHashSet::new();
+        {
+            let mut add_diagnostic = |attr: syntax::ast::Attr, diag: &dyn Diagnostic| {
+                if resolved_attrs.insert(attr.syntax().text_range()) {
+                    sink.add_diagnostic(diag, cu.root_file(), db)
+                }
+            };
+            for (name, declaration) in paramset.declarations(db) {
+                let name: SmolStr = name.to_string().into();
+                match declaration {
+                    ScopeDef::Parameter(param) => {
+                        params.insert(
+                            param,
+                            ParamInfo::collect(db, &ast, param, name, &mut add_diagnostic),
+                        );
+                    }
+                    ScopeDef::AliasParameter(alias) => match alias.resolve(db) {
+                        Some(ResolvedAliasParameter::Parameter(param)) => {
+                            params.entry(param).or_default().alias.push(name);
+                        }
+                        Some(ResolvedAliasParameter::SystemParameter(sys_fun)) => {
+                            sys_fun_alias.entry(sys_fun).or_default().push(name);
+                        }
+                        None => (),
+                    },
+                    _ => (),
+                }
+            }
+        }
         let base_parameters: HashMap<_, _> = Scope::Module(base_module)
             .declarations(db)
             .into_iter()
@@ -86,7 +121,7 @@ impl ParamsetInfo {
             }
         }
 
-        Self { paramset, base_module, params, assignments }
+        Self { paramset, base_module, params, sys_fun_alias, assignments }
     }
 }
 

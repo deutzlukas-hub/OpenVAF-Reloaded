@@ -24,12 +24,43 @@ fn collects_paramsets_without_changing_module_collection() {
     assert_eq!(paramsets[0].paramset.name(&db), "narrow");
     assert_eq!(paramsets[0].base_module.name(&db), "resistor");
     assert_eq!(
-        paramsets[0].params.iter().map(|param| param.name(&db)).collect::<Vec<_>>(),
+        paramsets[0].params.keys().map(|param| param.name(&db)).collect::<Vec<_>>(),
         ["width"]
     );
     assert_eq!(paramsets[0].assignments.len(), 1);
     assert_eq!(paramsets[0].assignments[0].0.name(&db), "r");
     assert_eq!(paramsets[0].assignments[0].1.target_name(&db), "r");
+}
+
+#[test]
+fn paramset_parameters_keep_module_style_metadata() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            parameter real r = 1;
+        endmodule
+        paramset ps base;
+            (* units="m", desc="device width", group="geometry", type="instance" *)
+            parameter real width = 2;
+            aliasparam w = width;
+            parameter real scale = 3;
+            .r = width * scale;
+        endparamset
+    "#})
+    .unwrap();
+
+    let paramsets = super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let params: Vec<_> =
+        paramsets[0].params.iter().map(|(param, info)| (param.name(&db), info.clone())).collect();
+    assert_eq!(params.len(), 2);
+    assert_eq!(params[0].0, "width");
+    assert_eq!(&*params[0].1.name, "width");
+    assert_eq!(params[0].1.alias.iter().map(|alias| &**alias).collect::<Vec<_>>(), ["w"]);
+    assert_eq!(params[0].1.unit, "m");
+    assert_eq!(params[0].1.description, "device width");
+    assert_eq!(params[0].1.group, "geometry");
+    assert!(params[0].1.is_instance);
+    assert_eq!(params[1].0, "scale");
+    assert!(!params[1].1.is_instance);
 }
 
 #[test]
