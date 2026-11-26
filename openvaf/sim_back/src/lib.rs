@@ -257,6 +257,7 @@ impl<'a> CompiledModule<'a> {
             false,
             true,
             &model_params,
+            &[],
         );
         cx.cfg.compute(&model_param_setup);
         simplify_cfg(&mut model_param_setup, &mut cx.cfg);

@@ -1,7 +1,7 @@
 use std::f64::NEG_INFINITY;
 use std::mem::replace;
 
-use hir::{CompilationDB, ConstraintValue, ParamConstraint, Parameter, Type};
+use hir::{CompilationDB, ConstraintValue, ParamConstraint, Parameter, ParamsetAssignment, Type};
 use lasso::Rodeo;
 use mir::builder::InstBuilder;
 use mir::{Block, FuncRef, Function, Opcode, Value, FALSE, GRAVESTONE, INFINITY};
@@ -56,6 +56,7 @@ impl HirInterner {
         build_min_max: bool,
         build_stores: bool,
         params: &[Parameter],
+        hidden: &[(Parameter, Option<ParamsetAssignment>)],
     ) {
         let mut default_vals = if build_stores { vec![GRAVESTONE; params.len()] } else { vec![] };
 
@@ -70,7 +71,14 @@ impl HirInterner {
 
         for (i, param) in params.iter().copied().enumerate() {
             let mut param_val = ctx.use_param(ParamKind::Param(param));
-            let param_given = ctx.use_param(ParamKind::ParamGiven { param });
+            let hidden_info = hidden.iter().find(|(target, _)| *target == param);
+            let param_given = if hidden_info.is_some() {
+                FALSE
+            } else {
+                ctx.use_param(ParamKind::ParamGiven { param })
+            };
+            let assignment_body =
+                hidden_info.and_then(|(_, assignment)| *assignment).map(|a| a.value(db));
 
             // create a temporary to hold onto the uses
             let new_val = ctx.func.make_param(0u32.into());
@@ -112,7 +120,8 @@ impl HirInterner {
                     param_val
                 } else {
                     // Builds the else block for the case when param is not given
-                    let default_val = ctx.lower_expr_body(body.borrow(), 0);
+                    let default_body = assignment_body.as_ref().unwrap_or(&body);
+                    let default_val = ctx.lower_expr_body(default_body.borrow(), 0);
                     if build_stores {
                         let exit = ctx.create_block();
                         let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
