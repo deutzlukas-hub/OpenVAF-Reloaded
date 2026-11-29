@@ -3,6 +3,11 @@ use hir::diagnostics::ConsoleSink;
 use hir::CompilationDB;
 use indoc::indoc;
 
+fn paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<super::ParamsetInfo>> {
+    let modules = crate::collect_modules(db, false, sink)?;
+    super::collect_paramsets(db, &modules, sink)
+}
+
 #[test]
 fn collects_paramsets_without_changing_module_collection() {
     let db = CompilationDB::new_virtual(indoc! {r#"
@@ -17,7 +22,7 @@ fn collects_paramsets_without_changing_module_collection() {
     .unwrap();
 
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
-    let paramsets = super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].module.name(&db), "resistor");
     assert_eq!(paramsets.len(), 1);
@@ -48,7 +53,7 @@ fn paramset_parameters_keep_module_style_metadata() {
     "#})
     .unwrap();
 
-    let paramsets = super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
     let params: Vec<_> =
         paramsets[0].params.iter().map(|(param, info)| (param.name(&db), info.clone())).collect();
     assert_eq!(params.len(), 2);
@@ -61,6 +66,37 @@ fn paramset_parameters_keep_module_style_metadata() {
     assert!(params[0].1.is_instance);
     assert_eq!(params[1].0, "scale");
     assert!(!params[1].1.is_instance);
+}
+
+#[test]
+fn hides_every_base_module_parameter() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            parameter real r = 1;
+            parameter real q = 4;
+            localparam real f = 2;
+        endmodule
+        paramset ps base;
+            parameter real width = 2;
+            .r = width * 100;
+        endparamset
+    "#})
+    .unwrap();
+
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let hidden: Vec<_> =
+        paramsets[0].hidden_params.iter().map(|hidden| hidden.param.name(&db)).collect();
+    // Every base-module parameter is hidden, in declaration order.
+    assert_eq!(hidden, ["r", "q", "f"]);
+
+    // The dot-assignment is carried along with the parameter it overrides.
+    let r = &paramsets[0].hidden_params[0];
+    assert_eq!(r.param.name(&db), "r");
+    assert_eq!(r.assignment.unwrap().target_name(&db), "r");
+
+    // Parameters without an assignment keep their base default.
+    assert!(paramsets[0].hidden_params[1].assignment.is_none());
+    assert!(paramsets[0].hidden_params[2].assignment.is_none());
 }
 
 #[test]
@@ -77,7 +113,7 @@ fn rejects_paramsets_without_a_direct_module_base() {
     "#})
     .unwrap();
 
-    assert!(super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).is_none());
+    assert!(paramsets(&db, &mut ConsoleSink::new(&db)).is_none());
 }
 
 #[test]
@@ -93,7 +129,7 @@ fn accepts_assignments_to_base_parameters_and_their_aliases() {
     "#})
     .unwrap();
 
-    let paramsets = super::collect_paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
     assert_eq!(paramsets[0].assignments.len(), 1);
     assert_eq!(paramsets[0].assignments[0].0.name(&db), "r");
     assert_eq!(paramsets[0].assignments[0].1.target_name(&db), "resistance");
@@ -115,7 +151,7 @@ fn rejects_assignments_to_the_same_parameter_through_an_alias() {
     let mut output = Buffer::no_color();
     {
         let mut sink = ConsoleSink::buffer(&db, &mut output);
-        assert!(super::collect_paramsets(&db, &mut sink).is_none());
+        assert!(paramsets(&db, &mut sink).is_none());
     }
     let output = String::from_utf8(output.into_inner()).unwrap();
     assert!(output.contains("paramset 'ps'"), "{output}");
@@ -137,7 +173,7 @@ fn rejects_output_variable_assignments_during_backend_collection() {
     let mut output = Buffer::no_color();
     {
         let mut sink = ConsoleSink::buffer(&db, &mut output);
-        assert!(super::collect_paramsets(&db, &mut sink).is_none());
+        assert!(paramsets(&db, &mut sink).is_none());
     }
     let output = String::from_utf8(output.into_inner()).unwrap();
     assert!(output.contains("paramset 'ps'"), "{output}");
@@ -158,7 +194,7 @@ fn rejects_system_parameter_assignments_during_backend_collection() {
     let mut output = Buffer::no_color();
     {
         let mut sink = ConsoleSink::buffer(&db, &mut output);
-        assert!(super::collect_paramsets(&db, &mut sink).is_none());
+        assert!(paramsets(&db, &mut sink).is_none());
     }
     let output = String::from_utf8(output.into_inner()).unwrap();
     assert!(output.contains("paramset 'ps'"), "{output}");

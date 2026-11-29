@@ -12,9 +12,13 @@ use rustc_hash::FxHasher;
 use smol_str::SmolStr;
 use syntax::AstNode;
 
-use crate::module_info::ParamInfo;
+use crate::module_info::{ModuleInfo, ParamInfo};
 
-pub fn collect_paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<ParamsetInfo>> {
+pub fn collect_paramsets(
+    db: &CompilationDB,
+    modules: &[ModuleInfo],
+    sink: &mut ConsoleSink,
+) -> Option<Vec<ParamsetInfo>> {
     let cu = db.compilation_unit();
     cu.diagnostics(db, sink);
     if sink.summary(&cu.name(db)) {
@@ -24,10 +28,16 @@ pub fn collect_paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<V
     let paramsets = cu
         .paramsets(db)
         .into_iter()
-        .map(|paramset| ParamsetInfo::collect(db, cu, paramset, sink))
+        .map(|paramset| ParamsetInfo::collect(db, cu, modules, paramset, sink))
         .collect();
 
     (!sink.summary(&cu.name(db))).then_some(paramsets)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HiddenParam {
+    pub param: Parameter,
+    pub assignment: Option<ParamsetAssignment>,
 }
 
 /// The paramset's exposed parameters and assignments resolved against its base module.
@@ -37,12 +47,14 @@ pub struct ParamsetInfo {
     pub params: IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
     pub sys_fun_alias: IndexMap<ParamSysFun, Vec<SmolStr>, BuildHasherDefault<FxHasher>>,
     pub assignments: Vec<(Parameter, ParamsetAssignment)>,
+    pub hidden_params: Vec<HiddenParam>,
 }
 
 impl ParamsetInfo {
     fn collect(
         db: &CompilationDB,
         cu: CompilationUnit,
+        modules: &[ModuleInfo],
         paramset: Paramset,
         sink: &mut ConsoleSink,
     ) -> Self {
@@ -120,8 +132,23 @@ impl ParamsetInfo {
                 );
             }
         }
+        let base_info = modules
+            .iter()
+            .find(|info| info.module == base_module)
+            .expect("paramset base module is collected by `collect_modules`");
+        let hidden_params = base_info
+            .params
+            .keys()
+            .map(|&param| HiddenParam {
+                param,
+                assignment: assignments
+                    .iter()
+                    .find(|(target, _)| *target == param)
+                    .map(|(_, assignment)| *assignment),
+            })
+            .collect();
 
-        Self { paramset, base_module, params, sys_fun_alias, assignments }
+        Self { paramset, base_module, params, sys_fun_alias, assignments, hidden_params }
     }
 }
 
