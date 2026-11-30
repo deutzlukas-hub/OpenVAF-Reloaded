@@ -80,11 +80,11 @@ impl<'a> Builder<'a> {
         };
 
         // ensure ports are the first unknowns and always have an unknown
-        for port in ctx.module.module.ports(builder.db) {
+        for port in ctx.device.module_info().module.ports(builder.db) {
             builder.build_node(port)
         }
 
-        for node in ctx.module.module.internal_nodes(builder.db) {
+        for node in ctx.device.module_info().module.internal_nodes(builder.db) {
             builder.build_node(node)
         }
 

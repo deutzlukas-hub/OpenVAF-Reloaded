@@ -12,12 +12,13 @@ use crate::context::{Context, OptimiziationStage};
 use crate::dae::DaeSystem;
 use crate::init::Initialization;
 use crate::topology::Topology;
+use crate::DeviceInfo;
 
 fn run_test(src: &str) {
     let db = CompilationDB::new_virtual(src).unwrap();
     let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
     let mut literals = Rodeo::new();
-    let mut cx = Context::new(&db, &mut literals, &module, &[], true);
+    let mut cx = Context::new(&db, &mut literals, DeviceInfo::Module(&module), &[], true);
     let init = build_init(&mut cx);
     let name = module.module.name(&db);
     let test_dir = openvaf_test_data("init");
@@ -113,8 +114,10 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let hidden_state = Context::detect_hidden_state(&db, &mut literals, module);
-        let mut cx = Context::new(&db, &mut literals, module, &hidden_state, false);
+        let hidden_state =
+            Context::detect_hidden_state(&db, &mut literals, &DeviceInfo::Module(module));
+        let mut cx =
+            Context::new(&db, &mut literals, DeviceInfo::Module(module), &hidden_state, false);
         let init = build_init(&mut cx);
 
         let mut outputs = String::new();

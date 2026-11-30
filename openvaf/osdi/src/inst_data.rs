@@ -259,10 +259,10 @@ impl<'ll> OsdiInstanceData<'ll> {
         });
         let alias_inst_params = module
             .info
-            .sys_fun_alias
+            .sys_fun_alias()
             .keys()
             .map(|param| (OsdiInstanceParam::Builtin(*param), ty_f64));
-        let user_inst_params = module.info.params.iter().filter_map(|(param, info)| {
+        let user_inst_params = module.info.params().iter().filter_map(|(param, info)| {
             info.is_instance.then(|| (OsdiInstanceParam::User(*param), lltype(&param.ty(db), cx)))
         });
         let mut params = IndexMap::with_hasher(BuildHasherDefault::<FxHasher>::default());
@@ -270,7 +270,7 @@ impl<'ll> OsdiInstanceData<'ll> {
 
         let mut eval_outputs = TiMap::default();
         let mut opvars = IndexMap::with_hasher(BuildHasherDefault::<FxHasher>::default());
-        opvars.extend(module.info.op_vars.keys().map(|var| {
+        opvars.extend(module.info.module_info().op_vars.keys().map(|var| {
             let val = module.intern.outputs[&PlaceKind::Var(*var)].unwrap_unchecked();
             let ty = lltype(&var.ty(db), cx);
             let pos = EvalOutput::new(module, val, &mut eval_outputs, true, ty);

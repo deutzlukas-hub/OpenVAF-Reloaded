@@ -8,12 +8,13 @@ use stdx::openvaf_test_data;
 
 use crate::context::{Context, OptimiziationStage};
 use crate::topology::Topology;
+use crate::DeviceInfo;
 
 fn compile(src: &str) -> (Function, Topology, String) {
     let db = CompilationDB::new_virtual(src).unwrap();
     let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
     let mut literals = Rodeo::new();
-    let mut context = Context::new(&db, &mut literals, &module, &[], true);
+    let mut context = Context::new(&db, &mut literals, DeviceInfo::Module(&module), &[], true);
     context.compute_outputs(true);
     context.compute_cfg();
     context.optimize(OptimiziationStage::Initial);

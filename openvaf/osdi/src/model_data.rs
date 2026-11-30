@@ -29,7 +29,7 @@ impl<'ll> OsdiModelData<'ll> {
     ) -> Self {
         let inst_params = &inst_data.params;
         let mut params = IndexMap::with_hasher(BuildHasherDefault::<FxHasher>::default());
-        params.extend(cgunit.info.params.keys().filter_map(|param| {
+        params.extend(cgunit.info.params().keys().filter_map(|param| {
             if inst_params.contains_key(&OsdiInstanceParam::User(*param)) {
                 None
             } else {

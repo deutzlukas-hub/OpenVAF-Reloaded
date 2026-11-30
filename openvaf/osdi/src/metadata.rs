@@ -139,7 +139,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         let inst_params = inst_data.params.keys().map(|param| match param {
             OsdiInstanceParam::Builtin(builtin) => {
                 let mut name = vec![format!("${builtin:?}")];
-                if let Some(alias) = self.module.info.sys_fun_alias.get(builtin) {
+                if let Some(alias) = self.module.info.sys_fun_alias().get(builtin) {
                     name.extend(alias.iter().map(SmolStr::to_string))
                 }
                 OsdiParamOpvar {
@@ -159,7 +159,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 }
             }
             OsdiInstanceParam::User(param) => {
-                let param_info = &module.info.params[param];
+                let param_info = &module.info.params()[param];
                 let ty = param.ty(self.db);
 
                 let flags = para_ty_flags(&ty) | PARA_KIND_INST;
@@ -178,7 +178,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         });
 
         let model_params = model_data.params.keys().filter_map(|param| {
-            let param_info = &module.info.params[param];
+            let param_info = &module.info.params()[param];
             if param_info.is_instance {
                 return None;
             }
@@ -199,7 +199,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         });
 
         let opvars = inst_data.opvars.keys().map(|opvar| {
-            let opvar_info = &module.info.op_vars[opvar];
+            let opvar_info = &module.info.module_info().op_vars[opvar];
             // TODO inst params
             let ty = opvar.ty(self.db);
             let flags = para_ty_flags(&ty) | PARA_KIND_OPVAR;
@@ -487,9 +487,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
             // set even without full Verilog-A event semantics (bodies run in every
             // evaluation), the simulator may still want to signal the steps
-            module.info.module.analog_block(db).global_events().for_each(|event| match event {
-                GlobalEvent::InitialStep => module_flags |= MODULEFLAG_INITIAL_STEP,
-                GlobalEvent::FinalStep => module_flags |= MODULEFLAG_FINAL_STEP,
+            module.info.module_info().module.analog_block(db).global_events().for_each(|event| {
+                match event {
+                    GlobalEvent::InitialStep => module_flags |= MODULEFLAG_INITIAL_STEP,
+                    GlobalEvent::FinalStep => module_flags |= MODULEFLAG_FINAL_STEP,
+                }
             });
             if !module.hidden_state.is_empty() {
                 module_flags |= MODULEFLAG_HIDDEN_STATE;
@@ -499,9 +501,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
 
             OsdiDescriptor {
-                name: module.info.module.name(db),
+                name: module.info.name(db),
                 num_nodes: module.dae_system.unknowns.len() as u32,
-                num_terminals: module.info.module.ports(db).len() as u32,
+                num_terminals: module.info.module_info().module.ports(db).len() as u32,
                 nodes: self.nodes(target_data, db),
                 num_jacobian_entries: module.dae_system.jacobian.len() as u32,
                 jacobian_entries: self.jacobian_entries(target_data),

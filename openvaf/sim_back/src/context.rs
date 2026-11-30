@@ -14,7 +14,7 @@ use mir_opt::{
 };
 use stdx::packed_option::PackedOption;
 
-use crate::ModuleInfo;
+use crate::DeviceInfo;
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +25,7 @@ pub(crate) struct Context<'a> {
     pub(crate) dom_tree: DominatorTree,
     pub(crate) intern: HirInterner,
     pub(crate) db: &'a CompilationDB,
-    pub(crate) module: &'a ModuleInfo,
+    pub(crate) device: DeviceInfo<'a>,
     pub(crate) output_values: BitSet<Value>,
     pub(crate) op_dependent_insts: BitSet<Inst>,
     pub(crate) op_dependent_vals: Vec<Value>,
@@ -46,10 +46,11 @@ impl<'a> Context<'a> {
     pub fn new(
         db: &'a CompilationDB,
         literals: &mut Rodeo,
-        module: &'a ModuleInfo,
+        device: DeviceInfo<'a>,
         hidden_state_vars: &[Variable],
         compact: bool,
     ) -> Self {
+        let module = device.module_info();
         let hidden_state: AHashSet<Variable> = hidden_state_vars.iter().copied().collect();
         let (mut func, mut intern) = MirBuilder::new(
             db,
@@ -89,7 +90,7 @@ impl<'a> Context<'a> {
             dom_tree: DominatorTree::default(),
             intern,
             db,
-            module,
+            device,
             op_dependent_insts: BitSet::new_empty(0),
             op_dependent_vals: Vec::new(),
         }
@@ -121,8 +122,9 @@ impl<'a> Context<'a> {
     pub fn detect_hidden_state(
         db: &CompilationDB,
         literals: &mut Rodeo,
-        module: &ModuleInfo,
+        device: &DeviceInfo,
     ) -> Vec<Variable> {
+        let module = device.module_info();
         let is_real_output = |kind: PlaceKind| match kind {
             PlaceKind::Contribute { .. }
             | PlaceKind::ImplicitResidual { .. }
@@ -295,7 +297,7 @@ impl<'a> Context<'a> {
                 .extend(self.intern.outputs.values().copied().filter_map(PackedOption::expand));
         } else {
             for (kind, val) in self.intern.outputs.iter() {
-                if matches!(kind, PlaceKind::Var(var) if self.module.op_vars.contains_key(var)
+                if matches!(kind, PlaceKind::Var(var) if self.device.module_info().op_vars.contains_key(var)
                     || self.hidden_state.contains(var))
                     || matches!(
                         kind,
