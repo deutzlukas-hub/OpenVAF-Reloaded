@@ -182,6 +182,28 @@ impl<'a> CompiledModule<'a> {
         )
     }
 
+    pub fn new_from_paramset(
+        db: &CompilationDB,
+        paramset: &'a ParamsetInfo,
+        base: &'a ModuleInfo,
+        literals: &mut Rodeo,
+        dump_unopt_mir: bool,
+        dump_mir: bool,
+        compact: bool,
+        dump_hs: bool,
+    ) -> CompiledModule<'a> {
+        debug_assert_eq!(paramset.base_module, base.module);
+        Self::compile(
+            db,
+            DeviceInfo::Paramset(paramset, base),
+            literals,
+            dump_unopt_mir,
+            dump_mir,
+            compact,
+            dump_hs,
+        )
+    }
+
     fn compile(
         db: &CompilationDB,
         device: DeviceInfo<'a>,
@@ -258,19 +280,29 @@ impl<'a> CompiledModule<'a> {
         debug_assert!(cx.func.validate());
         debug_assert!(init.func.validate());
 
+        // Collect hidden base module parameters in their assignments for paramsets
+        let hidden: Vec<_> =
+            device.hidden().iter().map(|hidden| (hidden.param, hidden.assignment)).collect();
+
         // TODO: refactor param intilization to use tables
         // Make a list of instance parameters
         let inst_params: Vec<_> = device
             .params()
             .iter()
             .filter_map(|(param, info)| info.is_instance.then_some(*param))
+            .chain(device.hidden().iter().map(|hidden| hidden.param))
             .collect();
         // Add initialization of instance parameters
         init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params, &[]);
 
         // Model setup MIR
         let mut model_param_setup = Function::default();
-        let model_params: Vec<_> = device.params().keys().copied().collect();
+        let model_params: Vec<_> = device
+            .params()
+            .keys()
+            .copied()
+            .chain(device.hidden().iter().map(|hidden| hidden.param))
+            .collect();
         let mut model_param_intern = HirInterner::default();
         model_param_intern.insert_param_init(
             db,
@@ -279,7 +311,7 @@ impl<'a> CompiledModule<'a> {
             false,
             true,
             &model_params,
-            &[],
+            &hidden,
         );
         cx.cfg.compute(&model_param_setup);
         simplify_cfg(&mut model_param_setup, &mut cx.cfg);
