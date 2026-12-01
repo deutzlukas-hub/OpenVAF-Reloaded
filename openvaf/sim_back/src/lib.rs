@@ -280,9 +280,20 @@ impl<'a> CompiledModule<'a> {
         debug_assert!(cx.func.validate());
         debug_assert!(init.func.validate());
 
-        // Collect hidden base module parameters in their assignments for paramsets
-        let hidden: Vec<_> =
-            device.hidden().iter().map(|hidden| (hidden.param, hidden.assignment)).collect();
+        // Filter base module parameter by setup phase without changing base
+        // declaration order.
+        let inst_hidden: Vec<_> = device
+            .hidden()
+            .iter()
+            .filter(|hidden| hidden.is_instance)
+            .map(|hidden| (hidden.param, hidden.assignment))
+            .collect();
+        let model_hidden: Vec<_> = device
+            .hidden()
+            .iter()
+            .filter(|hidden| !hidden.is_instance)
+            .map(|hidden| (hidden.param, hidden.assignment))
+            .collect();
 
         // TODO: refactor param intilization to use tables
         // Make a list of instance parameters
@@ -290,10 +301,18 @@ impl<'a> CompiledModule<'a> {
             .params()
             .iter()
             .filter_map(|(param, info)| info.is_instance.then_some(*param))
-            .chain(device.hidden().iter().map(|hidden| hidden.param))
+            .chain(inst_hidden.iter().map(|(param, _)| *param))
             .collect();
         // Add initialization of instance parameters
-        init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params, &[]);
+        init.intern.insert_param_init(
+            db,
+            &mut init.func,
+            literals,
+            false,
+            true,
+            &inst_params,
+            &inst_hidden,
+        );
 
         // Model setup MIR
         let mut model_param_setup = Function::default();
@@ -301,7 +320,7 @@ impl<'a> CompiledModule<'a> {
             .params()
             .keys()
             .copied()
-            .chain(device.hidden().iter().map(|hidden| hidden.param))
+            .chain(model_hidden.iter().map(|(param, _)| *param))
             .collect();
         let mut model_param_intern = HirInterner::default();
         model_param_intern.insert_param_init(
@@ -311,7 +330,7 @@ impl<'a> CompiledModule<'a> {
             false,
             true,
             &model_params,
-            &hidden,
+            &model_hidden,
         );
         cx.cfg.compute(&model_param_setup);
         simplify_cfg(&mut model_param_setup, &mut cx.cfg);

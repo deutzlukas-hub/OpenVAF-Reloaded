@@ -14,6 +14,8 @@ use syntax::AstNode;
 
 use crate::module_info::{ModuleInfo, ParamInfo};
 
+mod hidden_params;
+
 pub fn collect_paramsets(
     db: &CompilationDB,
     modules: &[ModuleInfo],
@@ -38,6 +40,8 @@ pub fn collect_paramsets(
 pub struct HiddenParam {
     pub param: Parameter,
     pub assignment: Option<ParamsetAssignment>,
+    /// Whether the param (transitively) depends on instance-level data
+    pub is_instance: bool,
 }
 
 /// The paramset's exposed parameters and assignments resolved against its base module.
@@ -102,13 +106,28 @@ impl ParamsetInfo {
                 }
             }
         }
+        let base_info = modules
+            .iter()
+            .find(|info| info.module == base_module)
+            .expect("paramset base module is collected by `collect_modules`");
+        // An alias may insert its target into the metadata map before the
+        // target is declared. Use actual parameter declarations for ordering.
+        let base_declarations: Vec<_> = base_info
+            .module
+            .rec_declarations(db)
+            .filter_map(|(_, declaration)| match declaration {
+                ScopeDef::Parameter(param) => Some(param),
+                _ => None,
+            })
+            .collect();
+        let base_ids: HashSet<_> = base_declarations.iter().copied().collect();
         let base_parameters: HashMap<_, _> = Scope::Module(base_module)
             .declarations(db)
             .into_iter()
             .filter_map(|(name, declaration)| match declaration {
                 ScopeDef::Parameter(param) => Some((name.to_string(), param)),
                 ScopeDef::AliasParameter(alias) => match alias.resolve(db) {
-                    Some(ResolvedAliasParameter::Parameter(param)) => {
+                    Some(ResolvedAliasParameter::Parameter(param)) if base_ids.contains(&param) => {
                         Some((name.to_string(), param))
                     }
                     _ => None,
@@ -141,21 +160,8 @@ impl ParamsetInfo {
                 );
             }
         }
-        let base_info = modules
-            .iter()
-            .find(|info| info.module == base_module)
-            .expect("paramset base module is collected by `collect_modules`");
-        let hidden_params = base_info
-            .params
-            .keys()
-            .map(|&param| HiddenParam {
-                param,
-                assignment: assignments
-                    .iter()
-                    .find(|(target, _)| *target == param)
-                    .map(|(_, assignment)| *assignment),
-            })
-            .collect();
+        let hidden_params = hidden_params::collect(db, base_declarations, &assignments, &params)
+            .expect("hidden parameter dependencies validated by frontend");
 
         Self { paramset, base_module, params, sys_fun_alias, assignments, hidden_params }
     }

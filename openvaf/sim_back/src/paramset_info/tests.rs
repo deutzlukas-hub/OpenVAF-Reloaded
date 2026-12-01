@@ -24,6 +24,15 @@ fn collects_paramsets_without_changing_module_collection() {
     .unwrap();
 
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+    let cu = db.compilation_unit();
+    let collected: super::ParamsetInfo = super::ParamsetInfo::collect(
+        &db,
+        cu,
+        &modules,
+        cu.paramsets(&db)[0],
+        &mut ConsoleSink::new(&db),
+    );
+    assert_eq!(collected.paramset.name(&db), "narrow");
     let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].module.name(&db), "resistor");
@@ -202,4 +211,160 @@ fn rejects_system_parameter_assignments_during_backend_collection() {
     assert!(output.contains("paramset 'ps'"), "{output}");
     assert!(output.contains("$mfactor"), "{output}");
     assert!(output.contains("not yet supported"), "{output}");
+}
+
+#[test]
+fn hidden_phases_follow_canonical_interface_dependencies_not_base_attributes() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            (* type="instance" *) parameter real fixed = 1;
+            (* type="model" *) parameter real r = 2;
+            aliasparam base_r = r;
+            (* type="model" *) localparam real derived = base_r + 1;
+            parameter real tail = derived * 2;
+        endmodule
+        paramset ps base;
+            (* type="instance" *) parameter real r = 3;
+            aliasparam public_r = r;
+            .base_r = public_r;
+        endparamset
+    "#})
+    .unwrap();
+
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let ps = &paramsets[0];
+    let hidden: Vec<_> =
+        ps.hidden_params.iter().map(|p| (p.param.name(&db), p.is_instance)).collect();
+    assert_eq!(
+        hidden,
+        [
+            ("fixed".into(), false),
+            ("r".into(), true),
+            ("derived".into(), true),
+            ("tail".into(), true)
+        ]
+    );
+    let public_r = *ps.params.keys().next().unwrap();
+    assert_ne!(ps.hidden_params[1].param, public_r);
+    assert_eq!(ps.assignments[0].0, ps.hidden_params[1].param);
+}
+
+#[test]
+fn setup_preserves_base_declaration_order() {
+    use hir_lower::{ParamKind, PlaceKind};
+    use mir_interpret::{Data, Interpreter};
+    use typed_index_collections::{TiSlice, TiVec};
+
+    // A forward alias must not move its target ahead of earlier declarations.
+    // The inherited base defaults consume the effective value of seed.
+    for kind in ["model", "instance"] {
+        let source = indoc! {r#"
+            module base;
+                aliasparam early = seed;
+                parameter real independent = 3;
+                parameter real seed = 4;
+                parameter real second = seed + 1 from [0:seed + 2];
+                parameter real first = second + second;
+            endmodule
+            paramset ps base;
+                (* type="KIND" *) parameter real scale = 5;
+                .early = scale;
+            endparamset
+        "#}
+        .replace("KIND", kind);
+        let db = CompilationDB::new_virtual(&source).unwrap();
+        let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+        let paramsets =
+            super::collect_paramsets(&db, &modules, &mut ConsoleSink::new(&db)).unwrap();
+        let ps = &paramsets[0];
+        assert_eq!(
+            ps.hidden_params.iter().map(|p| p.param.name(&db)).collect::<Vec<_>>(),
+            ["independent", "seed", "second", "first"]
+        );
+
+        let mut literals = lasso::Rodeo::new();
+        let compiled = crate::CompiledModule::new_from_paramset(
+            &db,
+            ps,
+            &modules[0],
+            &mut literals,
+            false,
+            false,
+            true,
+            false,
+        );
+        let (func, intern, other) = if kind == "model" {
+            (&compiled.model_param_setup, &compiled.model_param_intern, &compiled.init.intern)
+        } else {
+            (&compiled.init.func, &compiled.init.intern, &compiled.model_param_intern)
+        };
+        let scale = *ps.params.keys().next().unwrap();
+        let args: TiVec<mir::Param, Data> = intern
+            .params
+            .iter()
+            .map(|(param, _)| match *param {
+                ParamKind::Param(p) if p == scale => Data::from(7.0),
+                ParamKind::ParamGiven { param } if param == scale => Data::from(true),
+                // Hidden inputs must be replaced by their initialized values,
+                // not read before setup. Poison them to catch an ordering bug.
+                _ => Data::UNDEF,
+            })
+            .collect();
+        // The bounds check reads the earlier hidden value in the same phase.
+        // It succeeds, so the invalid-parameter callback is never called.
+        let mut interpreter = Interpreter::new(func, TiSlice::from_ref(&[]), &args);
+        interpreter.run();
+        for (name, expected) in [("seed", 7.0), ("second", 8.0), ("first", 16.0)] {
+            let hidden = ps.hidden_params.iter().find(|p| p.param.name(&db) == name).unwrap();
+            let output = PlaceKind::Param(hidden.param);
+            let value = interpreter.state.read::<f64>(intern.outputs[&output].unwrap_unchecked());
+            assert_eq!(value, expected, "{kind} setup for {name}");
+            assert!(!other.outputs.contains_key(&output));
+        }
+    }
+}
+
+#[test]
+fn inherited_calls_keep_conservative_instance_placement() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            parameter real seed = 2;
+            parameter real first = read_seed(3);
+            analog function real read_seed;
+                input x;
+                real x;
+                begin read_seed = abs(seed) + x; end
+            endfunction
+        endmodule
+        paramset ps base;
+        endparamset
+    "#})
+    .unwrap();
+
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let hidden = &paramsets[0].hidden_params;
+    assert_eq!(hidden.iter().map(|p| p.param.name(&db)).collect::<Vec<_>>(), ["seed", "first"]);
+    // Preserve the existing conservative placement fallback for calls.
+    assert!(hidden[1].is_instance);
+}
+
+#[test]
+fn bounds_are_not_value_dependencies() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            parameter real limit = 10;
+            parameter real r = 2 from (0:limit) exclude r;
+        endmodule
+        paramset ps base;
+            (* type="instance" *) parameter real width = 10;
+            .limit = width;
+        endparamset
+    "#})
+    .unwrap();
+
+    let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let hidden = &paramsets[0].hidden_params;
+    assert_eq!(hidden.iter().map(|p| p.param.name(&db)).collect::<Vec<_>>(), ["limit", "r"]);
+    assert!(hidden[0].is_instance);
+    assert!(!hidden[1].is_instance);
 }
