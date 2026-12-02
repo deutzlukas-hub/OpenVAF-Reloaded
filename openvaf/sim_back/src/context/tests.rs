@@ -67,6 +67,7 @@ fn hidden_state() {
             &mut literals,
             &DeviceInfo::Module(module),
             &Default::default(),
+            &Default::default(),
         )
         .into_iter()
         .map(|var| var.name(&db).to_string())

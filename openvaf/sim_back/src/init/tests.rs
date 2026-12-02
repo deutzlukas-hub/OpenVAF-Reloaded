@@ -119,6 +119,7 @@ fn hidden_state() {
             &mut literals,
             &DeviceInfo::Module(module),
             &Default::default(),
+            &Default::default(),
         );
         let mut cx =
             Context::new(&db, &mut literals, DeviceInfo::Module(module), &hidden_state, false);

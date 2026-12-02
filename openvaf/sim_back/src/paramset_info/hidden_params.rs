@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 
+use ahash::AHashMap;
 use hir::{CompilationDB, Parameter, ParamsetAssignment};
 use indexmap::IndexMap;
 use rustc_hash::FxHasher;
@@ -15,6 +16,13 @@ pub struct HiddenParam {
     pub assignment: Option<ParamsetAssignment>,
     /// Whether the param (transitively) depends on instance-level data
     pub is_instance: bool,
+}
+
+/// Treat dot assignments as explicit bindings for source-level `$param_given`.
+/// This is separate from the setup branch for simulator-supplied values, which
+/// is always false for hidden parameters (VAMS §9.19 does not name paramsets).
+pub(crate) fn hidden_param_given(hidden_params: &[HiddenParam]) -> AHashMap<Parameter, bool> {
+    hidden_params.iter().map(|hidden| (hidden.param, hidden.assignment.is_some())).collect()
 }
 
 pub(super) fn collect(

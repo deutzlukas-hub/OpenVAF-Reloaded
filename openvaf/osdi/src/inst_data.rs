@@ -69,8 +69,15 @@ impl EvalOutput {
         match module.eval.dfg.value_def(val) {
             ValueDef::Result(_, _) => (),
             ValueDef::Param(param) => {
-                // parameters are already stored in the model anyway so no need to create a slot
                 if let Some((&kind, _)) = module.intern.params.get_index(param) {
+                    // Constant hidden params have no parameter storage
+                    if let ParamKind::Param(param) = kind {
+                        if let Some(const_val) = module.hidden_param_constants.get(&param) {
+                            let slot = requires_slot.then(|| eval_outputs.insert_full(val, ty).0);
+                            return EvalOutput::Const(*const_val, slot.into());
+                        }
+                    }
+                    // Runtime parameters already have storage, so need no output slot.
                     if matches!(
                         kind,
                         ParamKind::Param { .. }
@@ -242,6 +249,8 @@ pub struct OsdiInstanceData<'ll> {
     /// Eval reads the accepted slot and writes the pending slot.
     pub hidden_state:
         IndexMap<HiddenStateKey, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
+    /// Hidden parameters; expluded from public parameter tables
+    pub hidden_params: IndexMap<Parameter, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
 }
 
 impl<'ll> OsdiInstanceData<'ll> {
@@ -343,6 +352,15 @@ impl<'ll> OsdiInstanceData<'ll> {
         let mut hidden_state = IndexMap::with_hasher(BuildHasherDefault::<FxHasher>::default());
         hidden_state.extend(module.hidden_state.iter().map(|&key| (key, lltype(&key.ty(db), cx))));
 
+        let hidden_params: IndexMap<_, _, BuildHasherDefault<FxHasher>> = module
+            .info
+            .hidden_params()
+            .iter()
+            .filter(|hidden| hidden.is_instance)
+            .filter(|hidden| !module.hidden_param_constants.contains_key(&hidden.param))
+            .map(|hidden| (hidden.param, lltype(&hidden.param.ty(db), cx)))
+            .collect();
+
         let state_idx = cx.ty_array(cx.ty_int(), module.intern.lim_state.len() as u32);
         let static_fields: [_; NUM_CONST_FIELDS as usize] = [
             param_given,
@@ -363,6 +381,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             .chain(consts.iter().map(|_| ty_f64))
             .chain(hidden_state.values().copied())
             .chain(hidden_state.values().copied())
+            .chain(hidden_params.values().copied())
             .collect();
 
         let name = &module.sym;
@@ -389,6 +408,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             delay_times,
             delay_maxes,
             hidden_state,
+            hidden_params,
         }
     }
 
@@ -1094,6 +1114,26 @@ impl<'ll> OsdiInstanceData<'ll> {
         LLVMBuildStore(NonNull::from(llbuilder).as_ptr(), NonNull::from(val).as_ptr(), ptr);
     }
 
+    pub fn hidden_param_elem(&self, pos: u32) -> u32 {
+        NUM_CONST_FIELDS
+            + self.params.len() as u32
+            + self.cache_slots.len() as u32
+            + self.eval_outputs.len() as u32
+            + self.consts.len() as u32
+            + 2 * self.hidden_state.len() as u32
+            + pos
+    }
+
+    pub fn hidden_param_loc(
+        &self,
+        cx: &CodegenCx<'_, 'll>,
+        param: Parameter,
+        ptr: &'ll llvm_sys::LLVMValue,
+    ) -> Option<MemLoc<'ll>> {
+        let (pos, _, &ty) = self.hidden_params.get_full(&param)?;
+        Some(MemLoc::struct_gep(ptr, self.ty, ty, self.hidden_param_elem(pos as u32), cx))
+    }
+
     pub fn const_slot_elem(&self, slot: ConstSlot) -> u32 {
         NUM_CONST_FIELDS
             + self.params.len() as u32
@@ -1356,7 +1396,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         model_ptr: &'ll llvm_sys::LLVMValue,
         llbuilder: &llvm_sys::LLVMBuilder,
     ) -> &'ll llvm_sys::LLVMValue {
-        let OsdiCompilationUnit { inst_data, model_data, cx, module, .. } = self;
+        let OsdiCompilationUnit { inst_data, cx, module, .. } = self;
         let (ptr, ty) = match output {
             EvalOutput::Calculated(slot) => {
                 inst_data.eval_output_slot_ptr(llbuilder, inst_ptr, slot)
@@ -1368,11 +1408,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 let intern = &module.intern;
                 let (kind, _) = intern.params.get_index(param).unwrap();
                 match *kind {
-                    ParamKind::Param(param) => inst_data
-                        .param_ptr(OsdiInstanceParam::User(param), inst_ptr, llbuilder)
-                        .unwrap_or_else(|| {
-                            model_data.param_ptr(param, model_ptr, llbuilder).unwrap()
-                        }),
+                    ParamKind::Param(param) => {
+                        if let Some(constant) = module.hidden_param_constants.get(&param) {
+                            return cx.const_val(constant);
+                        }
+                        return self.param_loc(param, inst_ptr, model_ptr).read(llbuilder);
+                    }
                     ParamKind::Temperature => (
                         &*LLVMBuildStructGEP2(
                             NonNull::from(llbuilder).as_ptr(),
@@ -1438,7 +1479,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         model_ptr: &'ll llvm_sys::LLVMValue,
         llbuilder: &llvm_sys::LLVMBuilder,
     ) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
-        let OsdiCompilationUnit { inst_data, model_data, cx, module, .. } = self;
+        let OsdiCompilationUnit { inst_data, cx, module, .. } = self;
         match *inst_data.opvars.get_index(pos as usize).unwrap().1 {
             EvalOutput::Calculated(slot) => {
                 inst_data.eval_output_slot_ptr(llbuilder, inst_ptr, slot)
@@ -1456,11 +1497,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 let intern = &module.intern;
                 let (kind, _) = intern.params.get_index(param).unwrap();
                 match *kind {
-                    ParamKind::Param(param) => inst_data
-                        .param_ptr(OsdiInstanceParam::User(param), inst_ptr, llbuilder)
-                        .unwrap_or_else(|| {
-                            model_data.param_ptr(param, model_ptr, llbuilder).unwrap()
-                        }),
+                    ParamKind::Param(param) => {
+                        let loc = self.param_loc(param, inst_ptr, model_ptr);
+                        (&*loc.to_ptr(NonNull::from(llbuilder).as_ptr()), loc.ty)
+                    }
                     ParamKind::Temperature => (
                         &*LLVMBuildStructGEP2(
                             NonNull::from(llbuilder).as_ptr(),

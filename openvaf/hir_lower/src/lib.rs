@@ -548,6 +548,19 @@ impl HirInterner {
             }
         }
     }
+
+    /// Replace source-level given queries with known results. This does not
+    /// change the input mapping or the branch selecting parameter initializers.
+    pub fn substitute_param_given(&self, func: &mut Function, given: &AHashMap<Parameter, bool>) {
+        for (kind, &value) in self.params.iter() {
+            if let ParamKind::ParamGiven { param } = kind {
+                if let Some(&given) = given.get(param) {
+                    let constant = func.dfg.values.make_const(Const::Bool(given));
+                    func.dfg.replace_uses(value, constant);
+                }
+            }
+        }
+    }
 }
 
 /// The analog blocks of a module lowered by [`MirBuilder`]

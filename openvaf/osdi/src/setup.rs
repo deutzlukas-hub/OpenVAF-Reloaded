@@ -249,6 +249,13 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
+                // Lowering interns this callback even when no bounds check survives.
+                // Do not resolve a public error ID for an unused callback.
+                if !func.layout.blocks().any(|bb| {
+                    func.layout.block_insts(bb).any(|inst| func.dfg.func_ref(inst) == Some(call_id))
+                }) {
+                    continue;
+                }
                 if !self.module.info.params()[param].is_instance {
                     let id =
                         model_data.params.get_index_of(param).unwrap() + inst_data.params.len();
@@ -334,7 +341,18 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        // store runtime hidden parameters after all initializers.
         builder.select_bb(exit_bb);
+        for &param in model_data.hidden_params.keys() {
+            let val = intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
+            unsafe {
+                let val = builder.values[val].get(&builder);
+                let loc = model_data.hidden_param_loc(inst_data, cx, param, &*model).unwrap();
+                let ptr = &*loc.to_ptr(NonNull::from(&*builder.llbuilder).as_ptr());
+                builder.store(ptr, val);
+            }
+        }
+
         unsafe { builder.ret_void() }
 
         llfunc
@@ -491,6 +509,18 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        for hidden in module.info.hidden_params().iter().filter(|hidden| !hidden.is_instance) {
+            let param = hidden.param;
+            if let Some(dst) = intern.params.index(&ParamKind::Param(param)) {
+                builder.params[dst] =
+                    if let Some(constant) = module.hidden_param_constants.get(&param) {
+                        cx.const_val(constant).into()
+                    } else {
+                        model_data.hidden_param_loc(inst_data, cx, param, model).unwrap().into()
+                    };
+            }
+        }
+
         if let Some(dst) = intern.params.index(&ParamKind::Temperature) {
             builder.params[dst] = BuilderVal::Eager(unsafe { &*temperature })
         }
@@ -617,6 +647,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         }
 
         builder.select_bb(exit_bb);
+        for &param in inst_data.hidden_params.keys() {
+            let val = intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
+            unsafe {
+                let val = builder.values[val].get(&builder);
+                let loc = inst_data.hidden_param_loc(cx, param, instance).unwrap();
+                let ptr = &*loc.to_ptr(NonNull::from(&*builder.llbuilder).as_ptr());
+                builder.store(ptr, val);
+            }
+        }
+
         for (&kind, val) in module.init.intern.outputs.iter() {
             if let PlaceKind::CollapseImplicitEquation(eq) = kind {
                 let should_collapse = val.unwrap_unchecked();

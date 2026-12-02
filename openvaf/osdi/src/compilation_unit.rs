@@ -1,7 +1,8 @@
 use std::iter;
 use std::ptr::NonNull;
 
-use hir::CompilationDB;
+use ahash::AHashMap;
+use hir::{CompilationDB, Parameter};
 use hir_lower::fmt::{DisplayKind, FmtArg, FmtArgKind};
 use hir_lower::{CallBackKind, HiddenStateKey, HirInterner, RetFlag};
 use lasso::Rodeo;
@@ -13,8 +14,10 @@ use llvm_sys::core::{
     LLVMSetUnnamedAddress,
 };
 use llvm_sys::{LLVMIntPredicate, LLVMLinkage, LLVMUnnamedAddr, LLVMValue};
-use mir::{FuncRef, Function};
-use mir_llvm::{BuiltCallbackFun, CallbackFun, CodegenCx, LLVMBackend, ModuleLlvm, UNNAMED};
+use mir::{Const, FuncRef, Function};
+use mir_llvm::{
+    BuiltCallbackFun, CallbackFun, CodegenCx, LLVMBackend, MemLoc, ModuleLlvm, UNNAMED,
+};
 use sim_back::dae::DaeSystem;
 use sim_back::init::Initialization;
 use sim_back::node_collapse::NodeCollapse;
@@ -127,6 +130,20 @@ impl<'a, 'b, 'll> OsdiCompilationUnit<'a, 'b, 'll> {
     pub fn lim_dispatch_table(&self) -> &'ll llvm_sys::LLVMValue {
         self.lim_dispatch_table.unwrap()
     }
+
+    pub fn param_loc(
+        &self,
+        param: Parameter,
+        instance: &'ll llvm_sys::LLVMValue,
+        model: &'ll llvm_sys::LLVMValue,
+    ) -> MemLoc<'ll> {
+        self.inst_data
+            .param_loc(self.cx, crate::inst_data::OsdiInstanceParam::User(param), instance)
+            .or_else(|| self.model_data.param_loc(self.cx, param, model))
+            .or_else(|| self.inst_data.hidden_param_loc(self.cx, param, instance))
+            .or_else(|| self.model_data.hidden_param_loc(&self.inst_data, self.cx, param, model))
+            .expect("parameter has no OSDI storage")
+    }
 }
 
 pub struct OsdiModule<'a> {
@@ -141,6 +158,7 @@ pub struct OsdiModule<'a> {
     pub node_collapse: &'a NodeCollapse,
     /// Values carried from one evaluation to the next
     pub hidden_state: &'a [HiddenStateKey],
+    pub hidden_param_constants: &'a AHashMap<Parameter, Const>,
     /// Compiled as a compact model (without full Verilog-A semantics, `-s`)
     pub compact: bool,
     pub sym: String,
@@ -166,6 +184,7 @@ impl<'a> OsdiModule<'a> {
             model_param_intern,
             node_collapse,
             hidden_state,
+            hidden_param_constants,
             compact,
             ..
         } = module;
@@ -181,6 +200,7 @@ impl<'a> OsdiModule<'a> {
             model_param_intern,
             node_collapse,
             hidden_state,
+            hidden_param_constants,
             compact: *compact,
         }
     }

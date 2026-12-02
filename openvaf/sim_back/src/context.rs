@@ -124,6 +124,7 @@ impl<'a> Context<'a> {
         literals: &mut Rodeo,
         device: &DeviceInfo,
         param_constants: &AHashMap<Parameter, Const>,
+        hidden_given: &AHashMap<Parameter, bool>,
     ) -> Vec<Variable> {
         let module = device.module_info();
         let is_real_output = |kind: PlaceKind| match kind {
@@ -166,6 +167,7 @@ impl<'a> Context<'a> {
                 constant.contains(&var)
             });
             intern.substitute_param_constants(&mut func, param_constants);
+            intern.substitute_param_given(&mut func, hidden_given);
 
             // Simplify with the final and the initial values of all variables kept alive
             let mut output_values = BitSet::new_empty(func.dfg.num_values() + 1);
