@@ -283,13 +283,13 @@ impl<'a> CompiledModule<'a> {
         // Filter base module parameter by setup phase without changing base
         // declaration order.
         let inst_hidden: Vec<_> = device
-            .hidden()
+            .hidden_params()
             .iter()
             .filter(|hidden| hidden.is_instance)
             .map(|hidden| (hidden.param, hidden.assignment))
             .collect();
         let model_hidden: Vec<_> = device
-            .hidden()
+            .hidden_params()
             .iter()
             .filter(|hidden| !hidden.is_instance)
             .map(|hidden| (hidden.param, hidden.assignment))

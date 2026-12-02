@@ -37,7 +37,7 @@ impl<'a> DeviceInfo<'a> {
         }
     }
 
-    pub fn hidden(&self) -> &[HiddenParam] {
+    pub fn hidden_params(&self) -> &[HiddenParam] {
         match self {
             DeviceInfo::Module(_) => &[],
             DeviceInfo::Paramset(paramset, _) => &paramset.hidden_params,
