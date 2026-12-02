@@ -5,8 +5,17 @@ use hir::{CompilationDB, Parameter, ParamsetAssignment};
 use indexmap::IndexMap;
 use rustc_hash::FxHasher;
 
-use super::HiddenParam;
 use crate::module_info::ParamInfo;
+
+/// A base-module parameter hidden behind the paramset's own interface, with
+/// its effective binding and resolved setup phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HiddenParam {
+    pub param: Parameter,
+    pub assignment: Option<ParamsetAssignment>,
+    /// Whether the param (transitively) depends on instance-level data
+    pub is_instance: bool,
+}
 
 pub(super) fn collect(
     db: &CompilationDB,

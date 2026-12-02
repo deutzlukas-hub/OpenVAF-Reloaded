@@ -16,6 +16,8 @@ use crate::module_info::{ModuleInfo, ParamInfo};
 
 mod hidden_params;
 
+pub use hidden_params::HiddenParam;
+
 pub fn collect_paramsets(
     db: &CompilationDB,
     modules: &[ModuleInfo],
@@ -34,14 +36,6 @@ pub fn collect_paramsets(
         .collect();
 
     (!sink.summary(&cu.name(db))).then_some(paramsets)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HiddenParam {
-    pub param: Parameter,
-    pub assignment: Option<ParamsetAssignment>,
-    /// Whether the param (transitively) depends on instance-level data
-    pub is_instance: bool,
 }
 
 /// The paramset's exposed parameters and assignments resolved against its base module.
