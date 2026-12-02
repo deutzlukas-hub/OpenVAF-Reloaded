@@ -65,31 +65,40 @@ impl ParamsetInfo {
             IndexMap::default();
         let ast = cu.ast(db);
         let mut resolved_attrs = AHashSet::new();
+        let declarations = paramset.declarations(db);
         {
             let mut add_diagnostic = |attr: syntax::ast::Attr, diag: &dyn Diagnostic| {
                 if resolved_attrs.insert(attr.syntax().text_range()) {
                     sink.add_diagnostic(diag, cu.root_file(), db)
                 }
             };
-            for (name, declaration) in paramset.declarations(db) {
-                let name: SmolStr = name.to_string().into();
-                match declaration {
-                    ScopeDef::Parameter(param) => {
-                        params.insert(
+            for (name, declaration) in &declarations {
+                if let ScopeDef::Parameter(param) = *declaration {
+                    params.insert(
+                        param,
+                        ParamInfo::collect(
+                            db,
+                            &ast,
                             param,
-                            ParamInfo::collect(db, &ast, param, name, &mut add_diagnostic),
-                        );
+                            name.clone().into(),
+                            &mut add_diagnostic,
+                        ),
+                    );
+                }
+            }
+        }
+        for (name, declaration) in declarations {
+            if let ScopeDef::AliasParameter(alias) = declaration {
+                match alias.resolve(db) {
+                    Some(ResolvedAliasParameter::Parameter(param)) => {
+                        if let Some(info) = params.get_mut(&param) {
+                            info.alias.push(name.into());
+                        }
                     }
-                    ScopeDef::AliasParameter(alias) => match alias.resolve(db) {
-                        Some(ResolvedAliasParameter::Parameter(param)) => {
-                            params.entry(param).or_default().alias.push(name);
-                        }
-                        Some(ResolvedAliasParameter::SystemParameter(sys_fun)) => {
-                            sys_fun_alias.entry(sys_fun).or_default().push(name);
-                        }
-                        None => (),
-                    },
-                    _ => (),
+                    Some(ResolvedAliasParameter::SystemParameter(sys_fun)) => {
+                        sys_fun_alias.entry(sys_fun).or_default().push(name.into());
+                    }
+                    None => (),
                 }
             }
         }

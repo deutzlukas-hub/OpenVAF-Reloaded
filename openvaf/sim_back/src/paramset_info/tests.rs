@@ -3,6 +3,8 @@ use hir::diagnostics::ConsoleSink;
 use hir::CompilationDB;
 use indoc::indoc;
 
+mod alias_metadata;
+
 fn paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<super::ParamsetInfo>> {
     let modules = crate::collect_modules(db, false, sink)?;
     super::collect_paramsets(db, &modules, sink)
