@@ -313,6 +313,12 @@ impl<'a> CompiledModule<'a> {
             &inst_params,
             &inst_hidden,
         );
+        // Parameter bindings are inserted after init extraction/optimization.
+        // Fold their expressions and dependency chains just as in model setup.
+        cx.cfg.compute(&init.func);
+        simplify_cfg(&mut init.func, &mut cx.cfg);
+        sparse_conditional_constant_propagation(&mut init.func, &cx.cfg);
+        simplify_cfg(&mut init.func, &mut cx.cfg);
 
         // Model setup MIR
         let mut model_param_setup = Function::default();
