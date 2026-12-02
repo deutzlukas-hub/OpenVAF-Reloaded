@@ -1,8 +1,9 @@
+use ahash::AHashMap;
 pub use device_info::DeviceInfo;
 use hir::{BranchWrite, CompilationDB, Node};
-use hir_lower::{CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind};
+use hir_lower::{CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind};
 use lasso::Rodeo;
-use mir::Function;
+use mir::{strip_optbarrier, ControlFlowGraph, Function};
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
 pub use paramset_info::{collect_paramsets, HiddenParam, ParamsetInfo};
@@ -213,11 +214,57 @@ impl<'a> CompiledModule<'a> {
         compact: bool,
         dump_hs: bool,
     ) -> CompiledModule<'a> {
-        // full Verilog-A semantics (hidden state, events) unless compiling a compact model
-        let hidden_vars =
-            if compact { Vec::new() } else { Context::detect_hidden_state(db, literals, &device) };
+        // Build MIR for model setup first. Its proven constant outputs for
+        // hidden base-module parameters are used to optimize eval.
+        let model_hidden: Vec<_> = device
+            .hidden_params()
+            .iter()
+            .filter(|hidden| !hidden.is_instance)
+            .map(|hidden| (hidden.param, hidden.assignment))
+            .collect();
+        let model_params: Vec<_> = device
+            .params()
+            .keys()
+            .copied()
+            .chain(model_hidden.iter().map(|(param, _)| *param))
+            .collect();
+        let mut model_param_setup = Function::default();
+        let mut model_param_intern = HirInterner::default();
+        model_param_intern.insert_param_init(
+            db,
+            &mut model_param_setup,
+            literals,
+            false,
+            true,
+            &model_params,
+            &model_hidden,
+        );
+        let mut model_cfg = ControlFlowGraph::new();
+        model_cfg.compute(&model_param_setup);
+        simplify_cfg(&mut model_param_setup, &mut model_cfg);
+        sparse_conditional_constant_propagation(&mut model_param_setup, &model_cfg);
+        simplify_cfg(&mut model_param_setup, &mut model_cfg);
+        // Public default outputs do not prove a configurable parameter constant.
+        // Extract only hidden model outputs; shared literal interning keeps
+        // string constants valid when transferred into eval.
+        let mut constants = AHashMap::new();
+        for &(param, _) in &model_hidden {
+            // Output barriers keep handles stable while SCCP replaces values.
+            let value = model_param_intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
+            let value = strip_optbarrier(&model_param_setup, value);
+            if let Some(constant) = model_param_setup.dfg.value_def(value).as_const() {
+                constants.insert(param, constant);
+            }
+        }
 
-        // Build MIR for the module
+        // full Verilog-A semantics (hidden state, events) unless compiling a compact model
+        let hidden_vars = if compact {
+            Vec::new()
+        } else {
+            Context::detect_hidden_state(db, literals, &device, &constants)
+        };
+
+        // Build MIR for eval
         let mut cx = Context::new(db, literals, device, &hidden_vars, compact);
 
         // slew() and last_crossing() state is always hidden state
@@ -247,6 +294,7 @@ impl<'a> CompiledModule<'a> {
         }
 
         // Some basic optimization
+        cx.intern.substitute_param_constants(&mut cx.func, &constants);
         cx.compute_outputs(true);
         cx.compute_cfg();
         cx.optimize(OptimiziationStage::Initial);
@@ -280,21 +328,13 @@ impl<'a> CompiledModule<'a> {
         debug_assert!(cx.func.validate());
         debug_assert!(init.func.validate());
 
-        // Filter base module parameter by setup phase without changing base
-        // declaration order.
+        // Keep instance hidden bindings in base declaration order.
         let inst_hidden: Vec<_> = device
             .hidden_params()
             .iter()
             .filter(|hidden| hidden.is_instance)
             .map(|hidden| (hidden.param, hidden.assignment))
             .collect();
-        let model_hidden: Vec<_> = device
-            .hidden_params()
-            .iter()
-            .filter(|hidden| !hidden.is_instance)
-            .map(|hidden| (hidden.param, hidden.assignment))
-            .collect();
-
         // TODO: refactor param intilization to use tables
         // Make a list of instance parameters
         let inst_params: Vec<_> = device
@@ -319,29 +359,6 @@ impl<'a> CompiledModule<'a> {
         simplify_cfg(&mut init.func, &mut cx.cfg);
         sparse_conditional_constant_propagation(&mut init.func, &cx.cfg);
         simplify_cfg(&mut init.func, &mut cx.cfg);
-
-        // Model setup MIR
-        let mut model_param_setup = Function::default();
-        let model_params: Vec<_> = device
-            .params()
-            .keys()
-            .copied()
-            .chain(model_hidden.iter().map(|(param, _)| *param))
-            .collect();
-        let mut model_param_intern = HirInterner::default();
-        model_param_intern.insert_param_init(
-            db,
-            &mut model_param_setup,
-            literals,
-            false,
-            true,
-            &model_params,
-            &model_hidden,
-        );
-        cx.cfg.compute(&model_param_setup);
-        simplify_cfg(&mut model_param_setup, &mut cx.cfg);
-        sparse_conditional_constant_propagation(&mut model_param_setup, &cx.cfg);
-        simplify_cfg(&mut model_param_setup, &mut cx.cfg);
 
         if dump_mir {
             println!("Optimized model setup MIR of {}", device.name(db));

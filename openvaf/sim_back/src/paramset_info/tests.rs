@@ -4,6 +4,7 @@ use hir::CompilationDB;
 use indoc::indoc;
 
 mod alias_metadata;
+mod eval_specialization;
 mod setup_folding;
 
 fn paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<super::ParamsetInfo>> {
