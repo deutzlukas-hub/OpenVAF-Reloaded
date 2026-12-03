@@ -454,6 +454,13 @@ impl OsdiModule<'_> {
             literals.get_or_intern(&param.group);
         }
 
+        for hidden in self.info.hidden_params() {
+            literals.get_or_intern(setup::hidden_param_bounds_message(
+                &self.info.name(db),
+                &hidden.param.name(db),
+            ));
+        }
+
         for (var, opvar_info) in self.info.module_info().op_vars.iter() {
             literals.get_or_intern(&*var.name(db));
             literals.get_or_intern(&opvar_info.unit);

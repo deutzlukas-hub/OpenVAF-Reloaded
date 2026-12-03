@@ -86,6 +86,10 @@ impl<'ll> InlineCallbackBuilder<'ll> for VoidAbortCallback {
     }
 }
 
+pub(crate) fn hidden_param_bounds_message(paramset: &str, parameter: &str) -> String {
+    format!("base module parameter `{parameter}` is out of bounds in paramset `{paramset}`")
+}
+
 impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
     fn mark_collapsed(&self) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
         let OsdiCompilationUnit { inst_data, cx, .. } = self;
@@ -125,6 +129,18 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             .expect("stdlib function push_invalid_param_err is missing");
 
         let ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_ptr(), cx.ty_int()], cx.ty_void());
+
+        (ty, val)
+    }
+
+    fn invalid_hidden_param_err(
+        cx: &CodegenCx<'_, 'll>,
+    ) -> (&'ll llvm_sys::LLVMType, &'ll llvm_sys::LLVMValue) {
+        let val = cx
+            .get_func_by_name("invalid_hidden_param_err")
+            .expect("stdlib function invalid_hidden_param_err is missing");
+
+        let ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_ptr()], cx.ty_void());
 
         (ty, val)
     }
@@ -238,6 +254,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         }
 
         let invalid_param_err = Self::invalid_param_err(cx);
+        let invalid_hidden_param_err = Self::invalid_hidden_param_err(cx);
         // Debug: invalid_param_err retrieved
 
         let ret_flags = builder.ret_allocated.unwrap();
@@ -249,14 +266,24 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
-                // Lowering interns this callback even when no bounds check survives.
-                // Do not resolve a public error ID for an unused callback.
-                if !func.layout.blocks().any(|bb| {
-                    func.layout.block_insts(bb).any(|inst| func.dfg.func_ref(inst) == Some(call_id))
-                }) {
-                    continue;
-                }
-                if !self.module.info.params()[param].is_instance {
+                if self.module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
+                    let message = hidden_param_bounds_message(
+                        &self.module.info.name(self.db),
+                        &param.name(self.db),
+                    );
+                    let cb = CallbackFun::Prebuilt(BuiltCallbackFun {
+                        fun_ty: invalid_hidden_param_err.0,
+                        fun: invalid_hidden_param_err.1,
+                        state: vec![
+                            unsafe { &*handle },
+                            ret_flags,
+                            cx.const_str_uninterned(&message),
+                        ]
+                        .into_boxed_slice(),
+                        num_state: 0,
+                    });
+                    builder.callbacks[call_id] = Some(cb);
+                } else if !self.module.info.params()[param].is_instance {
                     let id =
                         model_data.params.get_index_of(param).unwrap() + inst_data.params.len();
                     let err_param = cx.const_unsigned_int(id as u32);
@@ -569,6 +596,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         }
 
         let invalid_param_err = Self::invalid_param_err(cx);
+        let invalid_hidden_param_err = Self::invalid_hidden_param_err(cx);
         builder.callbacks =
             general_callbacks(intern, &mut builder, ret_flags, unsafe { &*handle }, unsafe {
                 &*simparam
@@ -576,7 +604,23 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             let cb = match call {
                 CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) => {
-                    if let Some(id) =
+                    if module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
+                        let message = hidden_param_bounds_message(
+                            &module.info.name(self.db),
+                            &param.name(self.db),
+                        );
+                        CallbackFun::Prebuilt(BuiltCallbackFun {
+                            fun_ty: invalid_hidden_param_err.0,
+                            fun: invalid_hidden_param_err.1,
+                            state: vec![
+                                unsafe { &*handle },
+                                ret_flags,
+                                cx.const_str_uninterned(&message),
+                            ]
+                            .into_boxed_slice(),
+                            num_state: 0,
+                        })
+                    } else if let Some(id) =
                         inst_data.params.get_index_of(&OsdiInstanceParam::User(*param))
                     {
                         let err_param = cx.const_unsigned_int(id as u32);
