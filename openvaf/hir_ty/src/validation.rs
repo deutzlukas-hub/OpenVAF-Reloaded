@@ -313,6 +313,29 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     }])
                     .with_notes(vec![format!("help: change direction of '{}' to inout", arg_name)])
             }
+            BodyValidationDiagnostic::IllegalParamsetParamAccess { assignment, expr, param } => {
+                let FileSpan { range, file } = self.expr_src(expr);
+                let assignment = assignment.lookup(self.db.upcast());
+                let paramset_loc = assignment.paramset.lookup(self.db.upcast());
+                let paramset = paramset_loc.name(self.db.upcast());
+                let tree = paramset_loc.item_tree(self.db.upcast());
+                let target = &tree[assignment.id].name;
+                let parameter = param.lookup(self.db.upcast()).name(self.db.upcast());
+
+                Report::error()
+                    .with_message(format!(
+                        "assignment to '{target}' in paramset '{paramset}' references parameter '{parameter}' outside its interface"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "parameter is not declared by this paramset".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: the RHS may only refer to parameters and localparams declared by the current paramset".to_owned(),
+                    ])
+            }
             BodyValidationDiagnostic::IllegalParamAccess { def, expr, param } => {
                 let FileSpan { range, file } = self.expr_src(expr);
                 let (def_name, def_src) = self.lookup(def);
