@@ -29,7 +29,7 @@ use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::{CodegenCx, LLVMBackend};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
-use sim_back::{CompiledModule, ModuleInfo};
+use sim_back::{CompiledModule, DeviceInfo};
 use stdx::{impl_debug_display, impl_idx_from, unique_suffix};
 use target::spec::Target;
 use typed_indexmap::TiSet;
@@ -70,12 +70,13 @@ fn initialize_llvm() {
     });
 }
 
+/// Compile module and direct-base paramset devices through the shared OSDI path.
 pub fn compile<'a>(
     db: &'a CompilationDB,
-    modules: &'a [ModuleInfo],
-    dst: &'a Utf8Path,
-    target: &'a Target,
-    back: &'a LLVMBackend,
+    devices: &[DeviceInfo<'a>],
+    dst: &Utf8Path,
+    target: &Target,
+    back: &LLVMBackend,
     emit: bool,
     opt_lvl: LLVMCodeGenOptLevel,
     dump_mir: bool,
@@ -88,19 +89,31 @@ pub fn compile<'a>(
     initialize_llvm();
     let mut literals = Rodeo::new();
     let mut lim_table = TiSet::default();
-    let mnames: Vec<_> = modules.iter().map(|m| m.module.name(db)).collect();
-    let modules: Vec<_> = modules
+    let mnames: Vec<_> = devices.iter().map(|device| device.name(db)).collect();
+    let modules: Vec<_> = devices
         .iter()
-        .map(|module| {
-            let mir = CompiledModule::new_from_module(
-                db,
-                module,
-                &mut literals,
-                dump_unopt_mir,
-                dump_mir,
-                compact,
-                dump_hs,
-            );
+        .map(|device| {
+            let mir = match *device {
+                DeviceInfo::Module(module) => CompiledModule::new_from_module(
+                    db,
+                    module,
+                    &mut literals,
+                    dump_unopt_mir,
+                    dump_mir,
+                    compact,
+                    dump_hs,
+                ),
+                DeviceInfo::Paramset(paramset, base) => CompiledModule::new_from_paramset(
+                    db,
+                    paramset,
+                    base,
+                    &mut literals,
+                    dump_unopt_mir,
+                    dump_mir,
+                    compact,
+                    dump_hs,
+                ),
+            };
             for cb in mir.intern.callbacks.iter() {
                 if let CallBackKind::BuiltinLimit { name, num_args } = *cb {
                     lim_table.ensure(OsdiLimFunction { name, num_args: num_args - 2 });
