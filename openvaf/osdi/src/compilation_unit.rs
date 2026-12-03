@@ -170,10 +170,17 @@ impl<'a> OsdiModule<'a> {
         module: &'a CompiledModule,
         lim_table: &'a TiSet<OsdiLimId, OsdiLimFunction>,
     ) -> Self {
-        let sym = base_n::encode(
-            module.info.module_info().module.uuid(db) as u128,
-            base_n::CASE_INSENSITIVE,
-        );
+        let sym = match module.info {
+            DeviceInfo::Module(module) => {
+                base_n::encode(module.module.uuid(db) as u128, base_n::CASE_INSENSITIVE)
+            }
+            // Module and paramset intern IDs can overlap. The underscore keeps
+            // this namespace disjoint from the existing base-36 module suffixes.
+            DeviceInfo::Paramset(paramset, _) => format!(
+                "ps_{}",
+                base_n::encode(paramset.paramset.uuid(db) as u128, base_n::CASE_INSENSITIVE)
+            ),
+        };
         let CompiledModule {
             info,
             dae_system,

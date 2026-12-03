@@ -217,6 +217,11 @@ impl Paramset {
         db.item_tree(loc.scope.root_file)[loc.id].name.to_string()
     }
 
+    /// Database-local declaration ID, in a separate namespace from module IDs.
+    pub fn uuid(self, _db: &CompilationDB) -> u32 {
+        self.id.as_intern_id().as_u32()
+    }
+
     /// The associated direct base module; invalid bases are diagnosed by the frontend.
     pub fn base_module(self, db: &CompilationDB) -> Option<Module> {
         let loc = self.id.lookup(db);
