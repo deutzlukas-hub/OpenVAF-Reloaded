@@ -8,11 +8,16 @@ use rustc_hash::FxHasher;
 
 use crate::module_info::ParamInfo;
 
-/// A base-module parameter hidden behind the paramset's own interface, with
-/// its effective binding and resolved setup phase.
+use super::ParamsetBase;
+
+/// A parameter hidden from paramset's public interface.
+/// Records its original declaration and owner, any overriding assignment,
+/// and whether its value must be initialized during model or instance setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HiddenParam {
     pub param: Parameter,
+    /// Hidden params owner, either a intermediate paramset or module
+    pub owner: ParamsetBase,
     pub assignment: Option<ParamsetAssignment>,
     /// Whether the param (transitively) depends on instance-level data
     pub is_instance: bool,
@@ -27,6 +32,7 @@ pub(crate) fn hidden_param_given(hidden_params: &[HiddenParam]) -> AHashMap<Para
 
 pub(super) fn collect(
     db: &CompilationDB,
+    owner: ParamsetBase,
     base_declarations: Vec<Parameter>,
     assignments: &[(Parameter, ParamsetAssignment)],
     params: &IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
@@ -43,7 +49,7 @@ pub(super) fn collect(
                 setup_phases.get(&dep).copied()
             }
         };
-        let hidden = classify_hidden_param(db, param, assignment, setup_phase)?;
+        let hidden = classify_hidden_param(db, owner, param, assignment, setup_phase)?;
         setup_phases.insert(param, hidden.is_instance);
         hidden_params.push(hidden);
     }
@@ -52,6 +58,7 @@ pub(super) fn collect(
 
 fn classify_hidden_param(
     db: &CompilationDB,
+    owner: ParamsetBase,
     param: Parameter,
     assignment: Option<ParamsetAssignment>,
     setup_phase: impl Fn(Parameter) -> Option<bool>,
@@ -69,7 +76,7 @@ fn classify_hidden_param(
         // stop collection rather than emit setup MIR with an unbound input.
         is_instance |= setup_phase(dep)?;
     }
-    Some(HiddenParam { param, assignment, is_instance })
+    Some(HiddenParam { param, owner, assignment, is_instance })
 }
 
 #[derive(Default)]

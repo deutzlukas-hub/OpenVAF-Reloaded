@@ -35,12 +35,13 @@ fn collects_paramsets_without_changing_module_collection() {
         cu.paramsets(&db)[0],
         &mut ConsoleSink::new(&db),
     );
-    assert_eq!(collected.paramset.name(&db), "narrow");
+    assert_eq!(collected.paramsets, [cu.paramsets(&db)[0]]);
     let paramsets = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].module.name(&db), "resistor");
     assert_eq!(paramsets.len(), 1);
-    assert_eq!(paramsets[0].paramset.name(&db), "narrow");
+    assert_eq!(paramsets[0].paramsets, [cu.paramsets(&db)[0]]);
+    assert_eq!(crate::DeviceInfo::Paramset(&paramsets[0], &modules[0]).name(&db), "narrow");
     assert_eq!(paramsets[0].base_module.name(&db), "resistor");
     assert_eq!(
         paramsets[0].params.keys().map(|param| param.name(&db)).collect::<Vec<_>>(),
@@ -111,6 +112,72 @@ fn hides_every_base_module_parameter() {
     // Parameters without an assignment keep their base default.
     assert!(paramsets[0].hidden_params[1].assignment.is_none());
     assert!(paramsets[0].hidden_params[2].assignment.is_none());
+}
+
+#[test]
+fn direct_base_plans_keep_base_identity_and_original_declarations() {
+    use hir::Type;
+
+    use super::ParamsetBase;
+
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+            aliasparam count = steps;
+            parameter integer steps = 2 from [1:8];
+            localparam real scale = steps * 2;
+        endmodule
+        paramset model_card base;
+            parameter real steps = 2.6;
+            .count = steps;
+        endparamset
+        paramset instance_card base;
+            (* type="instance" *) parameter real steps = 3.6;
+            .steps = steps;
+        endparamset
+    "#})
+    .unwrap();
+    let plans = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    for (plan, source) in plans.iter().zip(db.compilation_unit().paramsets(&db)) {
+        assert_eq!(plan.paramsets, [source]);
+        let hidden = &plan.hidden_params;
+        assert_eq!(
+            hidden.iter().map(|p| p.param.name(&db)).collect::<Vec<_>>(),
+            ["steps", "scale"]
+        );
+        assert!(hidden.iter().all(|p| p.owner == ParamsetBase::Module(plan.base_module)));
+        assert_eq!(hidden[0].param.ty(&db), Type::Integer);
+        assert_eq!(hidden[0].param.bounds(&db).len(), 1);
+        assert!(hidden[1].param.is_local(&db));
+        assert!(hidden[1].assignment.is_none());
+        assert_eq!(plan.params.len(), 1);
+        let public = *plan.params.keys().next().unwrap();
+        assert_ne!(public, hidden[0].param);
+        assert_eq!(public.ty(&db), Type::Real);
+        assert_eq!(plan.assignments[0].0, hidden[0].param);
+        assert_eq!(plan.assignments[0].1, hidden[0].assignment.unwrap());
+    }
+    // Shared source declarations do not imply shared effective assignments/phases.
+    assert_eq!(plans[0].hidden_params[0].param, plans[1].hidden_params[0].param);
+    assert_ne!(plans[0].hidden_params[0].assignment, plans[1].hidden_params[0].assignment);
+    assert!(plans[0].hidden_params.iter().all(|p| !p.is_instance));
+    assert!(plans[1].hidden_params.iter().all(|p| p.is_instance));
+}
+
+#[test]
+fn binding_plans_retain_paramset_layers_without_parameters() {
+    let db = CompilationDB::new_virtual(indoc! {r#"
+        module base;
+        endmodule
+        paramset ps base;
+        endparamset
+    "#})
+    .unwrap();
+    let plans = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    let plan = &plans[0];
+    assert_eq!(plan.paramsets, db.compilation_unit().paramsets(&db));
+    assert_eq!(plan.base_module, db.compilation_unit().modules(&db)[0]);
+    assert!(plan.hidden_params.is_empty());
+    assert!(plan.params.is_empty());
 }
 
 #[test]

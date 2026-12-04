@@ -178,7 +178,7 @@ impl<'a> OsdiModule<'a> {
             // this namespace disjoint from the existing base-36 module suffixes.
             DeviceInfo::Paramset(paramset, _) => format!(
                 "ps_{}",
-                base_n::encode(paramset.paramset.uuid(db) as u128, base_n::CASE_INSENSITIVE)
+                base_n::encode(paramset.paramsets[0].uuid(db) as u128, base_n::CASE_INSENSITIVE)
             ),
         };
         let CompiledModule {

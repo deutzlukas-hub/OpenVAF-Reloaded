@@ -19,7 +19,7 @@ impl<'a> DeviceInfo<'a> {
     pub fn name(&self, db: &CompilationDB) -> String {
         match self {
             DeviceInfo::Module(module) => module.module.name(db),
-            DeviceInfo::Paramset(paramset, _) => paramset.paramset.name(db),
+            DeviceInfo::Paramset(paramset, _) => paramset.paramsets[0].name(db),
         }
     }
 

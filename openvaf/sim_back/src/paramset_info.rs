@@ -39,9 +39,17 @@ pub fn collect_paramsets(
     (!sink.summary(&cu.name(db))).then_some(paramsets)
 }
 
+/// A paramset can have a module or another paramset as its base
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParamsetBase {
+    Paramset(Paramset),
+    Module(Module),
+}
+
 /// The paramset's exposed parameters and assignments resolved against its base module.
 pub struct ParamsetInfo {
-    pub paramset: Paramset,
+    /// Top-level paramset first, followed by chained paramsets
+    pub paramsets: Vec<Paramset>,
     pub base_module: Module,
     pub params: IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
     pub sys_fun_alias: IndexMap<ParamSysFun, Vec<SmolStr>, BuildHasherDefault<FxHasher>>,
@@ -155,10 +163,23 @@ impl ParamsetInfo {
                 );
             }
         }
-        let hidden_params = hidden_params::collect(db, base_declarations, &assignments, &params)
-            .expect("hidden parameter dependencies validated by frontend");
+        let hidden_params = hidden_params::collect(
+            db,
+            ParamsetBase::Module(base_module),
+            base_declarations,
+            &assignments,
+            &params,
+        )
+        .expect("hidden parameter dependencies validated by frontend");
 
-        Self { paramset, base_module, params, sys_fun_alias, assignments, hidden_params }
+        Self {
+            paramsets: vec![paramset],
+            base_module,
+            params,
+            sys_fun_alias,
+            assignments,
+            hidden_params,
+        }
     }
 }
 

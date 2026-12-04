@@ -6,7 +6,7 @@ use lasso::Rodeo;
 use mir::{strip_optbarrier, Const, ControlFlowGraph, Function};
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
-pub use paramset_info::{collect_paramsets, HiddenParam, ParamsetInfo};
+pub use paramset_info::{collect_paramsets, HiddenParam, ParamsetBase, ParamsetInfo};
 use stdx::impl_debug_display;
 
 use crate::context::{Context, OptimiziationStage};
