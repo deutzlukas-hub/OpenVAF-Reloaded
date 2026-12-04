@@ -187,6 +187,82 @@ fn exposed_defaults_and_overrides_stay_symbolic_in_both_setup_phases() {
     }
 }
 
+#[test]
+fn assigned_integer_conversion_precedes_dependent_defaults_and_bounds() {
+    for kind in ["model", "instance"] {
+        let source = indoc! {r#"
+            module base;
+                parameter integer steps = 2 from [1:8];
+                parameter real scale = steps * 2;
+                parameter real bias = scale + 1;
+            endmodule
+            paramset ps base;
+                (* type="KIND" *) parameter real steps = 2.6;
+                .steps = steps;
+            endparamset
+        "#}
+        .replace("KIND", kind);
+        with_compiled(&source, |db, ps, compiled, _| {
+            let (func, intern) = if kind == "instance" {
+                (&compiled.init.func, &compiled.init.intern)
+            } else {
+                (&compiled.model_param_setup, &compiled.model_param_intern)
+            };
+            let public = *ps.params.keys().next().unwrap();
+            let hidden = ps.hidden_params.iter().find(|p| p.param.name(db) == "steps").unwrap();
+            assert_eq!(ps.params.len(), 1);
+            assert_ne!(public, hidden.param, "same spelling must not merge declarations");
+            assert!(ps.hidden_params.iter().all(|p| p.is_instance == (kind == "instance")));
+            for binding in &ps.hidden_params {
+                assert!(!compiled.hidden_param_constants.contains_key(&binding.param));
+            }
+            let calls: TiVec<mir::FuncRef, _> = intern
+                .callbacks
+                .iter()
+                .map(|callback| {
+                    assert!(matches!(callback, CallBackKind::ParamInfo(ParamInfoKind::Invalid, _)));
+                    (invalid_parameter as mir_interpret::Func<'_>, std::ptr::null_mut())
+                })
+                .collect();
+
+            for (given, supplied, expected_steps, invalid) in
+                [(false, 0.0, 3, false), (true, 3.6, 4, false), (true, 8.6, 9, true)]
+            {
+                let args: TiVec<mir::Param, Data> = intern
+                    .params
+                    .iter()
+                    .map(|(kind, _)| match *kind {
+                        ParamKind::Param(param) if param == public && given => Data::from(supplied),
+                        ParamKind::ParamGiven { param } if param == public => Data::from(given),
+                        // Hidden values must be initialized, not read from poisoned inputs.
+                        _ => Data::UNDEF,
+                    })
+                    .collect();
+                let mut interpreter = Interpreter::new(func, &calls, &args);
+                interpreter.run();
+                assert_eq!(interpreter.state.exit_code(), invalid.then_some(1), "{kind}");
+                if !invalid {
+                    assert_eq!(
+                        interpreter.state.read::<i32>(output(db, ps, intern, "steps")),
+                        expected_steps,
+                        "{kind}"
+                    );
+                    for (name, expected) in [
+                        ("scale", f64::from(expected_steps * 2)),
+                        ("bias", f64::from(expected_steps * 2 + 1)),
+                    ] {
+                        assert_eq!(
+                            interpreter.state.read::<f64>(output(db, ps, intern, name)),
+                            expected,
+                            "{kind}: {name}"
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
 fn invalid_parameter(
     state: &mut InterpreterState,
     _args: &[mir::Value],
