@@ -54,6 +54,16 @@ impl IndexMut<LocalScopeId> for DefMap {
 }
 
 impl DefMap {
+    /// Dot assignments target only the next layer's own interface. Looking
+    /// through ancestors would bypass the interface boundary of that layer.
+    pub fn paramset_base_scope(&self, db: &dyn HirDefDB, base: &Name) -> Option<LocalScopeId> {
+        match self[self.root()].declarations.get(base)? {
+            ScopeDefItem::ModuleId(id) => Some(id.lookup(db).scope.local_scope),
+            ScopeDefItem::ParamsetId(id) => Some(id.lookup(db).scope.local_scope),
+            _ => None,
+        }
+    }
+
     #[inline(always)]
     pub fn entry(&self) -> LocalScopeId {
         LocalScopeId::from(0u32)

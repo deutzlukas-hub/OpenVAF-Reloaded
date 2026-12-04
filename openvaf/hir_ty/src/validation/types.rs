@@ -383,11 +383,8 @@ impl TypeValidationCtx<'_> {
 
     fn verify_paramset_assignments(&mut self, paramset: ParamsetId) {
         let data = &self.tree[paramset.lookup(self.db.upcast()).id];
-        // An invalid base has no module scope to check assignments against.
-        if let Ok(module) =
-            self.def_map.resolve_local_item_in_scope::<ModuleId>(self.def_map.root(), &data.base)
-        {
-            let module_scope = module.lookup(self.db.upcast()).scope.local_scope;
+        // An invalid base has no scope to check assignments against.
+        if let Some(module_scope) = self.def_map.paramset_base_scope(self.db.upcast(), &data.base) {
             for item in &data.items {
                 match *item {
                     ParamsetItem::Assignment(assignment) => {

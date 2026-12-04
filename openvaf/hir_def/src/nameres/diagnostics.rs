@@ -58,7 +58,11 @@ pub enum DefDiagnostic {
         ast_id: ErasedAstId,
         module: Name,
     },
-    /// A paramset header references a base that does not name a module.
+    CyclicParamsetBase {
+        ast_id: ErasedAstId,
+        chain: Vec<Name>,
+    },
+    /// A paramset header references neither a module nor a paramset.
     UnknownParamsetBase {
         ast_id: ErasedAstId,
         paramset: Name,
@@ -212,6 +216,19 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                     }],
                 )
             }
+            DefDiagnostic::CyclicParamsetBase { ast_id, chain } => {
+                let span =
+                    self.parse.to_file_span(self.ast_id_map.get_syntax(*ast_id).range(), self.sm);
+                let chain = chain.iter().map(ToString::to_string).collect::<Vec<_>>().join(" -> ");
+                Report::error().with_message(format!("paramset base cycle: {chain}")).with_labels(
+                    vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "a paramset chain must end in a module".to_owned(),
+                    }],
+                )
+            }
             DefDiagnostic::UnknownParamsetBase { ast_id, paramset, base } => {
                 let syntax =
                     self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
@@ -221,12 +238,14 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                     .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
                 let span = self.parse.to_file_span(range, self.sm);
                 Report::error()
-                    .with_message(format!("paramset '{paramset}' has invalid module base '{base}'"))
+                    .with_message(format!("paramset '{paramset}' has invalid base '{base}'"))
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
-                        message: format!("'{base}' does not name a module in this file"),
+                        message: format!(
+                            "'{base}' does not name a module or paramset in this file"
+                        ),
                     }])
             }
             DefDiagnostic::ParamsetLocalparamTarget { ast_id, paramset, module, target } => {

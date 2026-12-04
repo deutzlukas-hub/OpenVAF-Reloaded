@@ -211,7 +211,25 @@ pub struct Paramset {
     id: ParamsetId,
 }
 
+/// The definition named by a paramset's immediate base link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParamsetBase {
+    Paramset(Paramset),
+    Module(Module),
+}
+
 impl Paramset {
+    pub fn base(self, db: &CompilationDB) -> Option<ParamsetBase> {
+        let loc = self.id.lookup(db);
+        let tree = db.item_tree(loc.scope.root_file);
+        let map = db.def_map(loc.scope.root_file);
+        match map.resolve_local_name_in_scope(map.root(), &tree[loc.id].base).ok()? {
+            ScopeDefItem::ModuleId(id) => Some(ParamsetBase::Module(Module { id })),
+            ScopeDefItem::ParamsetId(id) => Some(ParamsetBase::Paramset(Paramset { id })),
+            _ => None,
+        }
+    }
+
     pub fn name(self, db: &CompilationDB) -> String {
         let loc = self.id.lookup(db);
         db.item_tree(loc.scope.root_file)[loc.id].name.to_string()

@@ -30,6 +30,17 @@ pub fn collect_paramsets(
         return None;
     }
 
+    // Resolution precedes backend readiness: keep public chain compilation
+    // guarded until typed lowering, checks, and private storage are complete.
+    for paramset in cu.paramsets(db) {
+        if paramset.base_module(db).is_none() {
+            sink.add_diagnostic(&ChainedParamsetNotReady(paramset.name(db)), cu.root_file(), db);
+        }
+    }
+    if sink.summary(&cu.name(db)) {
+        return None;
+    }
+
     let paramsets = cu
         .paramsets(db)
         .into_iter()
@@ -39,12 +50,7 @@ pub fn collect_paramsets(
     (!sink.summary(&cu.name(db))).then_some(paramsets)
 }
 
-/// A paramset can have a module or another paramset as its base
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ParamsetBase {
-    Paramset(Paramset),
-    Module(Module),
-}
+pub use hir::ParamsetBase;
 
 /// The paramset's exposed parameters and assignments resolved against its base module.
 pub struct ParamsetInfo {
@@ -186,6 +192,17 @@ impl ParamsetInfo {
 struct DuplicateParamsetAssignment {
     paramset: String,
     target: String,
+}
+
+struct ChainedParamsetNotReady(String);
+
+impl Diagnostic for ChainedParamsetNotReady {
+    fn build_report(&self, _root_file: FileId, _db: &dyn BaseDB) -> Report {
+        Report::error().with_message(format!(
+            "chained paramset '{}' is not yet supported for compilation",
+            self.0
+        ))
+    }
 }
 
 impl Diagnostic for DuplicateParamsetAssignment {

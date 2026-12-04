@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use arena::Arena;
 use basedb::{AstId, ErasedAstId, FileId};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use syntax::name::{AsName, Name};
 use syntax::{ast, AstNode};
 
@@ -362,7 +362,7 @@ impl DefCollector<'_> {
         for &(item_tree, scope) in &paramsets {
             self.collect_paramset_items(item_tree, scope);
         }
-        self.check_paramset_assignment_targets(root_scope);
+        self.check_paramset_assignment_targets();
     }
 
     fn predeclare_module(
@@ -380,38 +380,62 @@ impl DefCollector<'_> {
     }
 
     fn collect_paramset_bases(&mut self, root_scope: LocalScopeId) {
+        // Check shared paramset ancestry only once.
+        let mut checked = HashSet::new();
         for item in &*self.tree.top_level {
             let RootItem::Paramset(id) = *item else { continue };
-            let paramset: &Paramset = &self.tree[id];
-            if self.map.resolve_local_item_in_scope::<ModuleId>(root_scope, &paramset.base).is_err()
-            {
-                self.map.diagnostics.push(DefDiagnostic::UnknownParamsetBase {
-                    ast_id: paramset.ast_id.into(),
-                    paramset: paramset.name.clone(),
-                    base: paramset.base.clone(),
-                });
+            let mut path = IndexSet::new();
+            let mut current = id;
+            // Stop when this paramset's ancestry has already been checked.
+            while !checked.contains(&current) {
+                // Revisiting a paramset in this walk means a cycle, not a module endpoint.
+                if !path.insert(current) {
+                    let mut chain: Vec<_> =
+                        path.iter().map(|&id| self.tree[id].name.clone()).collect();
+                    chain.push(self.tree[current].name.clone());
+                    self.map.diagnostics.push(DefDiagnostic::CyclicParamsetBase {
+                        ast_id: self.tree[id].ast_id.into(),
+                        chain,
+                    });
+                    break;
+                }
+                let paramset = &self.tree[current];
+                match self.map[root_scope].declarations.get(&paramset.base) {
+                    // Another paramset continues the ancestry walk.
+                    Some(ScopeDefItem::ParamsetId(next)) => current = next.lookup(self.db).id,
+                    // A module is the required final definition in a valid chain.
+                    Some(ScopeDefItem::ModuleId(_)) => break,
+                    // Missing or wrong-kind bases: report the paramset with the broken link.
+                    _ => {
+                        self.map.diagnostics.push(DefDiagnostic::UnknownParamsetBase {
+                            ast_id: paramset.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            base: paramset.base.clone(),
+                        });
+                        break;
+                    }
+                }
             }
+            // Other paramset chains can stop when they reach these checked paramsets.
+            checked.extend(path);
         }
     }
 
-    fn check_paramset_assignment_targets(&mut self, root_scope: LocalScopeId) {
+    fn check_paramset_assignment_targets(&mut self) {
         let ast_id_map = self.db.ast_id_map(self.root_file);
         for item in &*self.tree.top_level {
             let RootItem::Paramset(id) = *item else { continue };
             let paramset = &self.tree[id];
-            let Ok(module) =
-                self.map.resolve_local_item_in_scope::<ModuleId>(root_scope, &paramset.base)
-            else {
+            let Some(module_scope) = self.map.paramset_base_scope(self.db, &paramset.base) else {
                 // The header already has an invalid-base diagnostic.
                 continue;
             };
-            let module_scope = module.lookup(self.db).scope.local_scope;
 
             for item in &paramset.items {
                 let ParamsetItem::Assignment(id) = *item else { continue };
                 let assignment = &self.tree[id];
-                // Dot targets must be declared in the associated module, not
-                // found through its parent scope.
+                // Only the immediate base's declarations are eligible; never
+                // search a deeper layer or the enclosing scope.
                 match self.map[module_scope].declarations.get(&assignment.name).copied() {
                     Some(ScopeDefItem::ParamId(parameter))
                         if self.tree[parameter.lookup(self.db).id].is_local =>

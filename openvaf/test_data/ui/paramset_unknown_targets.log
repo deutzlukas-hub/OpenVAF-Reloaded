@@ -1,8 +1,8 @@
-error: paramset 'broken' has invalid module base 'nowhere'
+error: paramset 'broken' has invalid base 'nowhere'
    --> /paramset_unknown_targets.va:13:17
    |
 13 | paramset broken nowhere;
-   |                 ^^^^^^^ 'nowhere' does not name a module in this file
+   |                 ^^^^^^^ 'nowhere' does not name a module or paramset in this file
 
 error: paramset 'ps' has unknown assignment target 'only_second' in module 'first'
   --> /paramset_unknown_targets.va:4:6

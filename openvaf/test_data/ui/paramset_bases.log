@@ -1,12 +1,6 @@
-error: paramset 'ps_chain' has invalid module base 'ps_valid'
-  --> /paramset_bases.va:7:19
-  |
-7 | paramset ps_chain ps_valid;
-  |                   ^^^^^^^^ 'ps_valid' does not name a module in this file
-
-error: paramset 'ps_unknown' has invalid module base 'absent'
+error: paramset 'ps_unknown' has invalid base 'absent'
    --> /paramset_bases.va:10:21
    |
 10 | paramset ps_unknown absent;
-   |                     ^^^^^^ 'absent' does not name a module in this file
+   |                     ^^^^^^ 'absent' does not name a module or paramset in this file
 

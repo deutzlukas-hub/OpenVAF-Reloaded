@@ -3,8 +3,8 @@ use std::sync::Arc;
 use hir_def::db::HirDefDB;
 use hir_def::nameres::{ResolvedPath, ScopeDefItem};
 use hir_def::{
-    AliasParamId, BranchId, DefWithBodyId, DisciplineId, Lookup, ModuleId, NatureAttrId, NatureId,
-    NodeId, ParamId, ParamSysFun, ParamsetAssignId, Type,
+    AliasParamId, BranchId, DefWithBodyId, DisciplineId, Lookup, NatureAttrId, NatureId, NodeId,
+    ParamId, ParamSysFun, ParamsetAssignId, Type,
 };
 use stdx::Upcast;
 
@@ -100,7 +100,7 @@ fn node_discipline(db: &dyn HirTyDB, node: NodeId) -> Option<DisciplineId> {
     def_map.resolve_local_item_in_scope(def_map.root(), discipline).ok()
 }
 
-/// Looks up an assignment's target in the direct base module's declarations.
+/// Looks up an assignment's target in the immediate base's declarations.
 /// Target eligibility (e.g. localparams) is checked by the caller.
 pub(crate) fn resolve_paramset_assignment_target(
     db: &dyn HirTyDB,
@@ -110,9 +110,7 @@ pub(crate) fn resolve_paramset_assignment_target(
     let paramset = loc.paramset.lookup(db.upcast());
     let tree = db.item_tree(paramset.scope.root_file);
     let map = db.def_map(paramset.scope.root_file);
-    let module =
-        map.resolve_local_item_in_scope::<ModuleId>(map.root(), &tree[paramset.id].base).ok()?;
-    let module_scope = module.lookup(db.upcast()).scope.local_scope;
+    let module_scope = map.paramset_base_scope(db.upcast(), &tree[paramset.id].base)?;
     map[module_scope].declarations.get(&tree[loc.id].name).copied()
 }
 

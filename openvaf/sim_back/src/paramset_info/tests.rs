@@ -194,7 +194,14 @@ fn rejects_paramsets_without_a_direct_module_base() {
     "#})
     .unwrap();
 
-    assert!(paramsets(&db, &mut ConsoleSink::new(&db)).is_none());
+    let mut output = Buffer::no_color();
+    {
+        let mut sink = ConsoleSink::buffer(&db, &mut output);
+        assert!(paramsets(&db, &mut sink).is_none());
+    }
+    let output = String::from_utf8(output.into_inner()).unwrap();
+    assert!(output.contains("chained paramset 'second'"), "{output}");
+    assert!(output.contains("not yet supported for compilation"), "{output}");
 }
 
 #[test]
