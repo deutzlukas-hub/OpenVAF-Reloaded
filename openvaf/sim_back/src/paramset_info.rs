@@ -64,6 +64,8 @@ pub struct ParamsetInfo {
 }
 
 impl ParamsetInfo {
+    // Requires successful frontend validation, including acyclic base links.
+    // Public callers must also pass the readiness guard in collect_paramsets.
     fn collect(
         db: &CompilationDB,
         cu: CompilationUnit,
@@ -71,7 +73,6 @@ impl ParamsetInfo {
         paramset: Paramset,
         sink: &mut ConsoleSink,
     ) -> Self {
-        let base_module = paramset.base_module(db).expect("paramset base validated by frontend");
         let mut params: IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>> =
             IndexMap::default();
         let mut sys_fun_alias: IndexMap<ParamSysFun, Vec<SmolStr>, BuildHasherDefault<FxHasher>> =
@@ -115,23 +116,89 @@ impl ParamsetInfo {
                 }
             }
         }
-        let base_info = modules
-            .iter()
-            .find(|info| info.module == base_module)
-            .expect("paramset base module is collected by `collect_modules`");
-        // An alias may insert its target into the metadata map before the
-        // target is declared. Use actual parameter declarations for ordering.
-        let base_declarations: Vec<_> = base_info
-            .module
-            .rec_declarations(db)
-            .filter_map(|(_, declaration)| match declaration {
-                ScopeDef::Parameter(param) => Some(param),
-                _ => None,
-            })
-            .collect();
-        let base_ids: HashSet<_> = base_declarations.iter().copied().collect();
-        let base_parameters: HashMap<_, _> = Scope::Module(base_module)
-            .declarations(db)
+        let mut paramsets = vec![paramset];
+        let mut current = paramset;
+        let mut assignments = Vec::new();
+        let mut hidden_params: Vec<HiddenParam> = Vec::new();
+        let base_module = loop {
+            let owner = current.base(db).expect("paramset base validated by frontend");
+            let param_is_instance = |param| {
+                if current == paramset {
+                    params.get(&param).map(|info| info.is_instance)
+                } else {
+                    // Assignments read the preceding layer's effective values,
+                    // not its original public model/instance attributes.
+                    hidden_params
+                        .iter()
+                        .find(|hidden| {
+                            hidden.owner == ParamsetBase::Paramset(current) && hidden.param == param
+                        })
+                        .map(|hidden| hidden.is_instance)
+                }
+            };
+            let (incoming, hidden) =
+                Self::collect_layer(db, cu, modules, current, owner, param_is_instance, sink);
+            hidden_params.extend(hidden);
+            assignments.extend(incoming);
+            match owner {
+                ParamsetBase::Module(module) => break module,
+                ParamsetBase::Paramset(base) => {
+                    paramsets.push(base);
+                    current = base;
+                }
+            }
+        };
+
+        Self { paramsets, base_module, params, sys_fun_alias, assignments, hidden_params }
+    }
+
+    /// Collect one immediate base's assignments and effective hidden bindings.
+    /// Follows `.opencode/prd/paramset-chaining.md`: interface boundaries,
+    /// declaration-ordered defaults, and dependency-driven setup phases.
+    fn collect_layer(
+        db: &CompilationDB,
+        cu: CompilationUnit,
+        modules: &[ModuleInfo],
+        paramset: Paramset,
+        owner: ParamsetBase,
+        param_is_instance: impl Fn(Parameter) -> Option<bool>,
+        sink: &mut ConsoleSink,
+    ) -> (Vec<(Parameter, ParamsetAssignment)>, Vec<HiddenParam>) {
+        // Aliases may precede their targets. Preserve actual declaration
+        // order so sibling defaults see earlier effective assigned values.
+        let (base_params, base_declarations) = match owner {
+            ParamsetBase::Module(module) => {
+                assert!(
+                    modules.iter().any(|info| info.module == module),
+                    "paramset base module is collected by `collect_modules`"
+                );
+                (
+                    module
+                        .rec_declarations(db)
+                        .filter_map(|(_, declaration)| match declaration {
+                            ScopeDef::Parameter(param) => Some(param),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    Scope::Module(module).declarations(db),
+                )
+            }
+            ParamsetBase::Paramset(base) => {
+                let declarations = base.declarations(db);
+                let parameters = declarations
+                    .iter()
+                    .filter_map(|(_, declaration)| match declaration {
+                        ScopeDef::Parameter(param) => Some(*param),
+                        _ => None,
+                    })
+                    .collect();
+                (parameters, declarations)
+            }
+        };
+        let base_ids: HashSet<_> = base_params.iter().copied().collect();
+        // Assignments belong to the immediate base, whether a
+        // module or paramset. An alias must not expose a deeper hidden parameter.
+        let base_parameters: HashMap<_, _> = base_declarations
             .into_iter()
             .filter_map(|(name, declaration)| match declaration {
                 ScopeDef::Parameter(param) => Some((name.to_string(), param)),
@@ -144,13 +211,15 @@ impl ParamsetInfo {
                 _ => None,
             })
             .collect();
-        let mut assignments = Vec::new();
+        let mut incoming = Vec::new();
+        // Deduplicate by declaration identity so aliases cannot assign the
+        // same parameter twice.
         let mut assigned = HashSet::new();
         for assignment in paramset.assignments(db) {
             let target = assignment.target_name(db);
             if let Some(&param) = base_parameters.get(&target) {
                 if assigned.insert(param) {
-                    assignments.push((param, assignment));
+                    incoming.push((param, assignment));
                 } else {
                     sink.add_diagnostic(
                         &DuplicateParamsetAssignment {
@@ -169,23 +238,11 @@ impl ParamsetInfo {
                 );
             }
         }
-        let hidden_params = hidden_params::collect(
-            db,
-            ParamsetBase::Module(base_module),
-            base_declarations,
-            &assignments,
-            &params,
-        )
-        .expect("hidden parameter dependencies validated by frontend");
-
-        Self {
-            paramsets: vec![paramset],
-            base_module,
-            params,
-            sys_fun_alias,
-            assignments,
-            hidden_params,
-        }
+        // Classify effective assignments/defaults, not declared attributes:
+        // an incoming instance dependency must propagate through this layer.
+        let hidden = hidden_params::collect(db, owner, base_params, &incoming, param_is_instance)
+            .expect("hidden parameter dependencies validated by frontend");
+        (incoming, hidden)
     }
 }
 

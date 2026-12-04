@@ -1,5 +1,13 @@
 # Repository notes for OpenCode
 
+## Coding conventions
+
+- Before changing code, inspect the surrounding implementation and comparable code paths. Keep changes aligned with existing architecture, module responsibilities, and local conventions.
+- Name variables using the terminology and naming patterns of the surrounding code. Make their role and meaning clear at the point of use.
+- Split work into small, independently verifiable commits, each with one coherent purpose and the smallest diff that satisfies it. Keep unrelated refactors and formatting changes separate, and include the tests needed to verify each change in the same commit. Create commits when authorized by the user.
+- Add concise inline comments beside non-obvious logic, explaining the reasoning, dependency, or invariant. Connect the explanation to the relevant design decision or Verilog-AMS LRM rule where applicable; cite the design document or LRM version and section when verified. Prefer explanations of why the logic is needed over restating the code.
+- Before finishing, check each changed code path for architectural consistency, conventional names, and comments that accurately explain the relevant design or language semantics.
+
 ## Worktree handoff
 
 The source worktree containing the local tests and fixtures is `/home/amoghasiddhi/git/OpenVAF-Reloaded`. Use this absolute path as the copy source when setting up another worktree; preserve repo-relative paths in the destination.

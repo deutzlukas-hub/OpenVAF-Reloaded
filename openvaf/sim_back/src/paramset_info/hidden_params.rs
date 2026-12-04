@@ -1,12 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasherDefault;
 
 use ahash::AHashMap;
 use hir::{CompilationDB, Parameter, ParamsetAssignment};
-use indexmap::IndexMap;
-use rustc_hash::FxHasher;
-
-use crate::module_info::ParamInfo;
 
 use super::ParamsetBase;
 
@@ -35,7 +30,7 @@ pub(super) fn collect(
     owner: ParamsetBase,
     base_declarations: Vec<Parameter>,
     assignments: &[(Parameter, ParamsetAssignment)],
-    params: &IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
+    param_is_instance: impl Fn(Parameter) -> Option<bool>,
 ) -> Option<Vec<HiddenParam>> {
     let overrides: HashMap<_, _> = assignments.iter().copied().collect();
     let mut setup_phases = HashMap::new();
@@ -44,7 +39,7 @@ pub(super) fn collect(
         let assignment = overrides.get(&param).copied();
         let setup_phase = |dep| {
             if assignment.is_some() {
-                params.get(&dep).map(|info| info.is_instance)
+                param_is_instance(dep)
             } else {
                 setup_phases.get(&dep).copied()
             }
