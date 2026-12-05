@@ -134,3 +134,61 @@ fn internal_lowering_preserves_direct_base_identity_and_conversion() {
         },
     );
 }
+
+#[test]
+fn model_chain_converts_before_dependent_defaults_and_preserves_overrides() {
+    with_compiled(
+        r#"
+        `include "disciplines.vams"
+        module core(inout p, inout n);
+            electrical p, n;
+            parameter real gain = 1 from (0:100];
+            parameter real bias = gain + 1;
+            analog I(p,n) <+ V(p,n) * bias;
+        endmodule
+        paramset middle core;
+            parameter integer steps = 2 from [1:8];
+            parameter real scale = steps * 2;
+            .gain = scale;
+        endparamset
+        paramset top middle;
+            parameter real drive = 2.6;
+            .steps = drive;
+        endparamset
+        "#,
+        "top",
+        |_, plan, compiled| {
+            let public = *plan.params.keys().next().unwrap();
+            let intern = &compiled.model_param_intern;
+            let hidden = &plan.hidden_params;
+            assert_eq!(plan.paramsets.len(), 2);
+            assert_eq!(hidden.len(), 4);
+            assert!(hidden.iter().all(|p| !p.is_instance));
+            assert!(hidden.iter().all(|p| !compiled.hidden_param_constants.contains_key(&p.param)));
+            assert!(intern.is_param_live(&compiled.model_param_setup, &ParamKind::Param(public)));
+            for (supplied, steps) in [(vec![], 3), (vec![(public, Data::from(3.6))], 4)] {
+                run_setup(&compiled.model_param_setup, intern, &supplied, |interpreter| {
+                    assert_eq!(interpreter.state.exit_code(), None);
+                    assert_eq!(
+                        interpreter.state.read::<i32>(output(intern, hidden[0].param)),
+                        steps
+                    );
+                    for (binding, expected) in hidden[1..].iter().zip([
+                        f64::from(steps * 2),
+                        f64::from(steps * 2),
+                        f64::from(steps * 2 + 1),
+                    ]) {
+                        assert_eq!(
+                            interpreter.state.read::<f64>(output(intern, binding.param)),
+                            expected
+                        );
+                    }
+                });
+            }
+            // Terminal behavior must still depend on the configurable effective binding.
+            assert!(compiled
+                .intern
+                .is_param_live(&compiled.eval, &ParamKind::Param(hidden[3].param)));
+        },
+    );
+}
