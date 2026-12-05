@@ -4,6 +4,7 @@ use hir::CompilationDB;
 use indoc::indoc;
 
 mod alias_metadata;
+mod chained_lowering;
 mod chains;
 mod eval_specialization;
 mod given_flags;

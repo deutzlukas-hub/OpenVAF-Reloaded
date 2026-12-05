@@ -1,0 +1,136 @@
+use hir::diagnostics::ConsoleSink;
+use hir::{CompilationDB, Parameter};
+use hir_lower::{CallBackKind, HirInterner, ParamInfoKind, ParamKind, PlaceKind};
+use lasso::Rodeo;
+use mir::{Function, Value};
+use mir_interpret::{Data, Interpreter, InterpreterState};
+use typed_index_collections::TiVec;
+
+use crate::{CompiledModule, ParamsetInfo};
+
+fn with_compiled(
+    source: &str,
+    name: &str,
+    check: impl FnOnce(&CompilationDB, &ParamsetInfo, &CompiledModule),
+) {
+    let db = CompilationDB::new_virtual(source).unwrap();
+    let mut sink = ConsoleSink::new(&db);
+    let modules = crate::collect_modules(&db, false, &mut sink).unwrap();
+    let cu = db.compilation_unit();
+    cu.diagnostics(&db, &mut sink);
+    assert!(!sink.summary(&cu.name(&db)));
+    let paramset = cu.paramsets(&db).into_iter().find(|ps| ps.name(&db) == name).unwrap();
+    // Only tests bypass the public readiness guard, after frontend validation.
+    let plan = ParamsetInfo::collect(&db, cu, &modules, paramset, &mut sink);
+    assert!(!sink.summary(&cu.name(&db)));
+    let base = modules.iter().find(|module| module.module == plan.base_module).unwrap();
+    let mut literals = Rodeo::new();
+    let compiled = CompiledModule::new_from_paramset(
+        &db,
+        &plan,
+        base,
+        &mut literals,
+        false,
+        false,
+        true,
+        false,
+    );
+    assert!(compiled.model_param_setup.validate());
+    assert!(compiled.init.func.validate());
+    assert!(compiled.eval.validate());
+    assert_eq!(compiled.info.params().len(), plan.params.len());
+    assert!(plan.hidden_params.iter().all(|p| !compiled.info.params().contains_key(&p.param)));
+    check(&db, &plan, &compiled);
+}
+
+fn output(intern: &HirInterner, param: Parameter) -> Value {
+    intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked()
+}
+
+fn run_setup(
+    func: &Function,
+    intern: &HirInterner,
+    supplied: &[(Parameter, Data)],
+    check: impl FnOnce(&Interpreter),
+) {
+    let calls: TiVec<mir::FuncRef, _> = intern
+        .callbacks
+        .iter()
+        .map(|callback| {
+            assert!(matches!(callback, CallBackKind::ParamInfo(ParamInfoKind::Invalid, _)));
+            (invalid_parameter as mir_interpret::Func<'_>, std::ptr::null_mut())
+        })
+        .collect();
+    let args: TiVec<mir::Param, Data> = intern
+        .params
+        .iter()
+        .map(|(kind, _)| match *kind {
+            ParamKind::Param(param) => supplied
+                .iter()
+                .find_map(|&(id, value)| (id == param).then_some(value))
+                .unwrap_or(Data::UNDEF),
+            ParamKind::ParamGiven { param } => {
+                Data::from(supplied.iter().any(|&(id, _)| id == param))
+            }
+            // Poison unavailable inputs: downstream reads must use initialized bindings.
+            _ => Data::UNDEF,
+        })
+        .collect();
+    let mut interpreter = Interpreter::new(func, &calls, &args);
+    interpreter.run();
+    check(&interpreter);
+}
+
+fn invalid_parameter(
+    state: &mut InterpreterState,
+    _args: &[Value],
+    _results: &[Value],
+    _data: *mut std::ffi::c_void,
+) {
+    state.request_exit(1);
+}
+
+#[test]
+fn internal_lowering_preserves_direct_base_identity_and_conversion() {
+    with_compiled(
+        r#"
+        module core;
+            parameter integer x = 1;
+            parameter real next = x + 1;
+        endmodule
+        paramset top core;
+            parameter real x = 2.6;
+            .x = x;
+        endparamset
+        "#,
+        "top",
+        |_, plan, compiled| {
+            let public = *plan.params.keys().next().unwrap();
+            let hidden = plan.hidden_params[0].param;
+            assert_ne!(public, hidden);
+            for (supplied, expected) in [(vec![], 3), (vec![(public, Data::from(3.6))], 4)] {
+                run_setup(
+                    &compiled.model_param_setup,
+                    &compiled.model_param_intern,
+                    &supplied,
+                    |interpreter| {
+                        assert_eq!(interpreter.state.exit_code(), None);
+                        assert_eq!(
+                            interpreter
+                                .state
+                                .read::<i32>(output(&compiled.model_param_intern, hidden)),
+                            expected
+                        );
+                        assert_eq!(
+                            interpreter.state.read::<f64>(output(
+                                &compiled.model_param_intern,
+                                plan.hidden_params[1].param
+                            )),
+                            f64::from(expected + 1)
+                        );
+                    },
+                );
+            }
+        },
+    );
+}
