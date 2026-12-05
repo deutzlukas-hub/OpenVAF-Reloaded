@@ -2,7 +2,7 @@ use hir::diagnostics::ConsoleSink;
 use hir::{CompilationDB, Parameter};
 use hir_lower::{CallBackKind, HirInterner, ParamInfoKind, ParamKind, PlaceKind};
 use lasso::Rodeo;
-use mir::{Function, Value};
+use mir::{strip_optbarrier, Const, Function, Value};
 use mir_interpret::{Data, Interpreter, InterpreterState};
 use typed_index_collections::TiVec;
 
@@ -256,4 +256,145 @@ fn instance_chain_preserves_identity_and_converts_at_each_boundary() {
             }
         },
     );
+}
+
+#[test]
+fn literal_chain_folds_typed_intermediate_values_in_both_setup_phases() {
+    for (rhs, instance) in [("2.6", false), ("abs(-2.6)", true)] {
+        let source = r#"
+            `include "disciplines.vams"
+            module core(inout p, inout n);
+                electrical p, n;
+                parameter real gain = 1;
+                parameter real bias = gain + 1;
+                analog I(p,n) <+ V(p,n) * bias;
+            endmodule
+            paramset middle core;
+                parameter integer steps = 2;
+                parameter real scale = steps * 2;
+                .gain = scale;
+            endparamset
+            paramset top middle;
+                .steps = RHS;
+            endparamset
+        "#
+        .replace("RHS", rhs);
+        with_compiled(&source, "top", |_, plan, compiled| {
+            let (func, intern) = if instance {
+                (&compiled.init.func, &compiled.init.intern)
+            } else {
+                (&compiled.model_param_setup, &compiled.model_param_intern)
+            };
+            assert!(plan.params.is_empty());
+            assert_eq!(plan.hidden_params.len(), 4);
+            for (hidden, expected) in plan.hidden_params.iter().zip([
+                Const::Int(3),
+                Const::Float(6.0.into()),
+                Const::Float(6.0.into()),
+                Const::Float(7.0.into()),
+            ]) {
+                assert_eq!(hidden.is_instance, instance);
+                let value = strip_optbarrier(func, output(intern, hidden.param));
+                assert_eq!(func.dfg.value_def(value).as_const(), Some(expected));
+                assert_eq!(compiled.hidden_param_constants.get(&hidden.param), Some(&expected));
+                if !instance {
+                    assert!(!compiled
+                        .intern
+                        .is_param_live(&compiled.eval, &ParamKind::Param(hidden.param)));
+                }
+            }
+            run_setup(func, intern, &[], |interpreter| {
+                assert_eq!(interpreter.state.exit_code(), None);
+            });
+        });
+    }
+}
+
+#[test]
+fn folded_chain_keeps_intermediate_localparam_and_terminal_bounds() {
+    for instance in [false, true] {
+        for (value, local_limit, gain_limit, invalid) in [
+            ("2.6", 16, 100, false),
+            ("7.6", 16, 100, false),
+            ("0.4", 16, 100, true),
+            ("8.6", 16, 100, true),
+            ("3.6", 16, 100, true),
+            ("2.6", 5, 100, true),
+            ("2.6", 16, 5, true),
+        ] {
+            let rhs = if instance { format!("abs({value})") } else { value.to_owned() };
+            let source = format!(
+                r#"
+                module core;
+                    parameter real gain = 1 from (0:{gain_limit}];
+                endmodule
+                paramset middle core;
+                    parameter integer steps = 2 from [1:8] exclude 4;
+                    // An unused localparam must retain its constraint.
+                    localparam real checked = steps * 2 from [0:{local_limit}];
+                    parameter real scale = steps * 2;
+                    .gain = scale;
+                endparamset
+                paramset top middle;
+                    .steps = {rhs};
+                endparamset
+                "#
+            );
+            with_compiled(&source, "top", |db, plan, compiled| {
+                let (func, intern) = if instance {
+                    (&compiled.init.func, &compiled.init.intern)
+                } else {
+                    (&compiled.model_param_setup, &compiled.model_param_intern)
+                };
+                assert!(plan.hidden_params[1].param.is_local(db));
+                run_setup(func, intern, &[], |interpreter| {
+                    assert_eq!(
+                        interpreter.state.exit_code(),
+                        invalid.then_some(1),
+                        "instance={instance}, rhs={rhs}, local={local_limit}, gain={gain_limit}"
+                    );
+                });
+            });
+        }
+    }
+}
+
+#[test]
+fn folded_intermediate_values_keep_checks_against_configurable_bounds() {
+    for instance in [false, true] {
+        let value = if instance { "abs(-2)" } else { "2" };
+        let kind = if instance { "instance" } else { "model" };
+        let source = format!(
+            r#"
+            module core; parameter real gain = 0; endmodule
+            paramset middle core;
+                parameter real ceiling = 4;
+                localparam real bounded = {value} from (0:ceiling);
+                .gain = bounded;
+            endparamset
+            paramset top middle;
+                (* type="{kind}" *) parameter real limit = 4;
+                .ceiling = limit;
+            endparamset
+            "#
+        );
+        with_compiled(&source, "top", |_, plan, compiled| {
+            let (func, intern) = if instance {
+                (&compiled.init.func, &compiled.init.intern)
+            } else {
+                (&compiled.model_param_setup, &compiled.model_param_intern)
+            };
+            let bounded = plan.hidden_params[1].param;
+            assert_eq!(
+                compiled.hidden_param_constants.get(&bounded),
+                Some(&Const::Float(2.0.into()))
+            );
+            let public = *plan.params.keys().next().unwrap();
+            for limit in [1.0, 3.0] {
+                run_setup(func, intern, &[(public, Data::from(limit))], |interpreter| {
+                    assert_eq!(interpreter.state.exit_code(), (limit < 2.0).then_some(1));
+                });
+            }
+        });
+    }
 }
