@@ -192,3 +192,68 @@ fn model_chain_converts_before_dependent_defaults_and_preserves_overrides() {
         },
     );
 }
+
+#[test]
+fn instance_chain_preserves_identity_and_converts_at_each_boundary() {
+    with_compiled(
+        r#"
+        `include "disciplines.vams"
+        module core(inout p, inout n);
+            electrical p, n;
+            parameter integer x = 1;
+            parameter real bias = x + 1;
+            analog I(p,n) <+ V(p,n) * bias;
+        endmodule
+        paramset middle core;
+            (* type="model" *) parameter integer x = 2;
+            parameter real scale = x * 1.5;
+            aliasparam count = x;
+            .x = scale;
+        endparamset
+        paramset top middle;
+            (* type="instance" *) parameter real x = 2.6;
+            .count = x;
+        endparamset
+        "#,
+        "top",
+        |db, plan, compiled| {
+            let public = *plan.params.keys().next().unwrap();
+            let hidden = &plan.hidden_params;
+            let intern = &compiled.init.intern;
+            assert_eq!(hidden.len(), 4);
+            assert!(hidden.iter().all(|p| p.is_instance));
+            assert!(hidden.iter().all(|p| !compiled.hidden_param_constants.contains_key(&p.param)));
+            assert_eq!(public.name(db), "x");
+            assert_eq!(hidden[0].param.name(db), "x");
+            assert_eq!(hidden[2].param.name(db), "x");
+            assert_ne!(public, hidden[0].param);
+            assert_ne!(public, hidden[2].param);
+            assert_ne!(hidden[0].param, hidden[2].param);
+            for (supplied, middle, scale, core) in [
+                (vec![], 3, 4.5, 5),
+                (vec![(public, Data::from(3.6))], 4, 6.0, 6),
+                (vec![(public, Data::from(-2.6))], -3, -4.5, -5),
+            ] {
+                run_setup(&compiled.init.func, intern, &supplied, |interpreter| {
+                    assert_eq!(interpreter.state.exit_code(), None);
+                    assert_eq!(
+                        interpreter.state.read::<i32>(output(intern, hidden[0].param)),
+                        middle
+                    );
+                    assert_eq!(
+                        interpreter.state.read::<f64>(output(intern, hidden[1].param)),
+                        scale
+                    );
+                    assert_eq!(
+                        interpreter.state.read::<i32>(output(intern, hidden[2].param)),
+                        core
+                    );
+                    assert_eq!(
+                        interpreter.state.read::<f64>(output(intern, hidden[3].param)),
+                        f64::from(core + 1)
+                    );
+                });
+            }
+        },
+    );
+}
