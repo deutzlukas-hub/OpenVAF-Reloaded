@@ -16,13 +16,11 @@ fn with_compiled(
     let db = CompilationDB::new_virtual(source).unwrap();
     let mut sink = ConsoleSink::new(&db);
     let modules = crate::collect_modules(&db, false, &mut sink).unwrap();
-    let cu = db.compilation_unit();
-    cu.diagnostics(&db, &mut sink);
-    assert!(!sink.summary(&cu.name(&db)));
-    let paramset = cu.paramsets(&db).into_iter().find(|ps| ps.name(&db) == name).unwrap();
-    // Only tests bypass the public readiness guard, after frontend validation.
-    let plan = ParamsetInfo::collect(&db, cu, &modules, paramset, &mut sink);
-    assert!(!sink.summary(&cu.name(&db)));
+    let plan = crate::collect_paramsets(&db, &modules, &mut sink)
+        .unwrap()
+        .into_iter()
+        .find(|plan| plan.paramsets[0].name(&db) == name)
+        .unwrap();
     let base = modules.iter().find(|module| module.module == plan.base_module).unwrap();
     let mut literals = Rodeo::new();
     let compiled = CompiledModule::new_from_paramset(

@@ -1000,19 +1000,128 @@ fn test_adc() -> Result<()> {
     Ok(())
 }
 
+fn paramset_chains() -> Result<()> {
+    for compact in [false, true] {
+        for kind in ["model", "instance"] {
+            let source = format!(
+                r#"
+                `include "disciplines.vams"
+                paramset top middle;
+                    parameter real offset = 2;
+                    (* type="{kind}" *) parameter real drive = 2.6;
+                    .seed = offset;
+                    .count = drive;
+                endparamset
+                module unrelated; endmodule
+                paramset sibling middle;
+                    .seed = 3;
+                    .count = 4.6;
+                endparamset
+                paramset middle core;
+                    parameter real seed = 1;
+                    parameter integer steps = 2 from [1:8] exclude 4;
+                    aliasparam count = steps;
+                    parameter real scale = steps * seed;
+                    .gain = scale;
+                endparamset
+                module core(inout p, inout n);
+                    electrical p, n;
+                    parameter real gain = 1 from (0:20];
+                    parameter real bias = gain + 1;
+                    analog I(p,n) <+ V(p,n) * bias;
+                endmodule
+                "#
+            );
+            let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf-chain-{}", stdx::unique_suffix()));
+            std::fs::create_dir_all(&dir)?;
+            let input = dir.join("chain.va");
+            std::fs::write(&input, source)?;
+            let devices = compile_and_load_modules(&input, compact);
+            let names: Vec<_> =
+                devices.iter().map(|desc| unsafe { load::osdi_str(desc.name) }).collect();
+            assert_eq!(names, ["unrelated", "top", "sibling"]);
+            let desc = &devices[1];
+            let params: Vec<_> =
+                desc.params().iter().map(|param| unsafe { load::osdi_str(*param.name) }).collect();
+            let public: Vec<_> =
+                params.iter().copied().filter(|name| !name.starts_with('$')).collect();
+            assert_eq!(public.len(), 2);
+            assert!(public.contains(&"offset") && public.contains(&"drive"));
+            let id = |name| params.iter().position(|&param| param == name).unwrap() as u32;
+            let model = desc.new_model();
+            model.set_real_param(id("offset"), 2.0);
+            model.set_real_param(id("drive"), 2.6);
+            model.process_params()?;
+            let mut instances = [model.new_instance(), model.new_instance()];
+            for (index, drive, expected) in [
+                (0, 2.6, Some(7.0)),
+                (1, 5.6, Some(13.0)),
+                (0, 2.6, Some(7.0)),
+                (1, 3.6, None),
+                (1, 8.6, None),
+                (1, 2.6, Some(7.0)),
+            ] {
+                if kind == "instance" {
+                    let ptr = desc.access(
+                        instances[index].data,
+                        model.data,
+                        id("drive"),
+                        load::ACCESS_FLAG_SET | load::ACCESS_FLAG_INSTANCE,
+                    ) as *mut f64;
+                    assert!(!ptr.is_null());
+                    unsafe { *ptr = drive };
+                } else {
+                    model.set_real_param(id("drive"), drive);
+                    assert_eq!(model.process_params().is_ok(), expected.is_some());
+                    if expected.is_none() {
+                        continue;
+                    }
+                }
+                let instance = &mut instances[index];
+                let result = instance.mock_simulation(&model, desc.num_terminals, 300.0);
+                assert_eq!(result.is_ok(), expected.is_some());
+                if let Some(expected) = expected {
+                    let mut sim = result?;
+                    sim.set_voltage("p", 1.0);
+                    sim.set_voltage("n", 0.0);
+                    instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+                    instance.load_dae(&model, &mut sim);
+                    assert_approx_eq!(sim.read_residual("p").0, expected);
+                }
+            }
+            let sibling = &devices[2];
+            let model = sibling.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, sibling.num_terminals, 300.0)?;
+            sim.set_voltage("p", 1.0);
+            sim.set_voltage("n", 0.0);
+            instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+            instance.load_dae(&model, &mut sim);
+            assert_approx_eq!(sim.read_residual("p").0, 16.0);
+        }
+    }
+    Ok(())
+}
+
 fn instance_dependent_model_bounds() -> Result<()> {
     for compact in [false, true] {
-        for assignment in [None, Some(".r = value;"), Some(".r = 5;")] {
-            let source = match assignment {
-                None => r#"
+        for chained in [false, true] {
+            for assignment in [None, Some(".r = value;"), Some(".r = 5;")] {
+                if chained && assignment.is_none() {
+                    continue;
+                }
+                let source = match assignment {
+                    None => r#"
                     module base;
                         (* type="instance" *) parameter real limit = 10;
                         parameter real r = 5 from [0:limit] exclude limit - 1;
                     endmodule
                 "#
-                .to_owned(),
-                Some(assignment) => format!(
-                    r#"
+                    .to_owned(),
+                    Some(assignment) => format!(
+                        r#"
                     module base;
                         parameter real limit = 10;
                         parameter real r = 5 from [0:limit] exclude limit - 1;
@@ -1024,65 +1133,84 @@ fn instance_dependent_model_bounds() -> Result<()> {
                         {assignment}
                     endparamset
                     "#
-                ),
-            };
-            let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
-                .join(format!("openvaf-bounds-{}", stdx::unique_suffix()));
-            std::fs::create_dir_all(&dir)?;
-            let input = dir.join("bounds.va");
-            std::fs::write(&input, source)?;
-            let devices = compile_and_load_modules(&input, compact);
-            assert_eq!(devices.len(), 1);
-            let desc = &devices[0];
-            let id = |name: &str| {
-                desc.params()
-                    .iter()
-                    .position(|param| unsafe { load::osdi_str(*param.name) == name })
-                    .unwrap() as u32
-            };
-            let model = desc.new_model();
-            let value = if assignment == Some(".r = 5;") { 5.0 } else { 7.0 };
-            if assignment.is_none() {
-                model.set_real_param(id("r"), value);
-            } else {
-                model.set_real_param(id("value"), value);
-            }
-            model.process_params()?;
-            let snapshot = unsafe {
-                std::slice::from_raw_parts(model.data as *const u8, desc.model_size as usize)
-                    .to_vec()
-            };
-            let mut instances = [model.new_instance(), model.new_instance()];
-            for (index, limit, invalid) in [
-                (0, 10.0, false),
-                (1, 4.0, true),
-                (0, 10.0, false),
-                (1, value + 1.0, true),
-                (1, 10.0, false),
-            ] {
-                let instance = &mut instances[index];
-                let ptr = desc.access(
-                    instance.data,
-                    model.data,
-                    id(if assignment.is_none() { "limit" } else { "pi" }),
-                    load::ACCESS_FLAG_SET | load::ACCESS_FLAG_INSTANCE,
-                ) as *mut f64;
-                assert!(!ptr.is_null());
-                unsafe { *ptr = limit };
-                let result = instance.process_params(&model, desc.num_terminals, 300.0);
-                assert_eq!(result.is_err(), invalid, "assignment={assignment:?}, limit={limit}");
-                if invalid && assignment.is_none() {
-                    assert!(result.unwrap_err().to_string().contains("parameter 'r'"));
+                    ),
+                };
+                let source = if chained {
+                    source.replace(
+                        "paramset ps base;",
+                        r#"paramset middle base;
+                        parameter real limit = 10;
+                        parameter real r = 5;
+                        .limit = limit;
+                        .r = r;
+                    endparamset
+                    paramset ps middle;"#,
+                    )
+                } else {
+                    source
+                };
+                let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+                    .join(format!("openvaf-bounds-{}", stdx::unique_suffix()));
+                std::fs::create_dir_all(&dir)?;
+                let input = dir.join("bounds.va");
+                std::fs::write(&input, source)?;
+                let devices = compile_and_load_modules(&input, compact);
+                assert_eq!(devices.len(), 1);
+                let desc = &devices[0];
+                let id = |name: &str| {
+                    desc.params()
+                        .iter()
+                        .position(|param| unsafe { load::osdi_str(*param.name) == name })
+                        .unwrap() as u32
+                };
+                let model = desc.new_model();
+                let value = if assignment == Some(".r = 5;") { 5.0 } else { 7.0 };
+                if assignment.is_none() {
+                    model.set_real_param(id("r"), value);
+                } else {
+                    model.set_real_param(id("value"), value);
                 }
-                assert_eq!(
-                    unsafe {
-                        std::slice::from_raw_parts(
-                            model.data as *const u8,
-                            desc.model_size as usize,
-                        )
-                    },
-                    snapshot
-                );
+                model.process_params()?;
+                let snapshot = unsafe {
+                    std::slice::from_raw_parts(model.data as *const u8, desc.model_size as usize)
+                        .to_vec()
+                };
+                let mut instances = [model.new_instance(), model.new_instance()];
+                for (index, limit, invalid) in [
+                    (0, 10.0, false),
+                    (1, 4.0, true),
+                    (0, 10.0, false),
+                    (1, value + 1.0, true),
+                    (1, 10.0, false),
+                ] {
+                    let instance = &mut instances[index];
+                    let ptr = desc.access(
+                        instance.data,
+                        model.data,
+                        id(if assignment.is_none() { "limit" } else { "pi" }),
+                        load::ACCESS_FLAG_SET | load::ACCESS_FLAG_INSTANCE,
+                    ) as *mut f64;
+                    assert!(!ptr.is_null());
+                    unsafe { *ptr = limit };
+                    let result = instance.process_params(&model, desc.num_terminals, 300.0);
+                    assert_eq!(
+                        result.is_err(),
+                        invalid,
+                        "assignment={assignment:?}, limit={limit}"
+                    );
+                    if invalid && assignment.is_none() {
+                        assert!(result.unwrap_err().to_string().contains("parameter 'r'"));
+                    }
+                    assert_eq!(
+                        unsafe {
+                            std::slice::from_raw_parts(
+                                model.data as *const u8,
+                                desc.model_size as usize,
+                            )
+                        },
+                        snapshot
+                    );
+                }
             }
         }
     }
@@ -1100,6 +1228,7 @@ harness! {
     Test::from_dir_filtered("vacask_spice_sn", &vacask_spice_sn_test, &is_va_file, &ignore_dev_tests, &vacask_devices().join("spice/sn")),
     [
         Test::new("arrays", &test_arrays),
+        Test::new("paramset_chains", &paramset_chains),
         Test::new("instance_dependent_model_bounds", &instance_dependent_model_bounds),
         Test::new("cross_latch", &test_cross_latch),
         Test::new("laplace_nd_int", &test_laplace_nd_int),

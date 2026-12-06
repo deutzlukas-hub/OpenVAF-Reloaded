@@ -8,27 +8,15 @@ mod eval_specialization;
 mod given_flags;
 mod setup_folding;
 
-/// Public collection, which rejects paramsets that are not ready for compilation.
+/// Public collection after frontend validation.
 fn paramsets(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<super::ParamsetInfo>> {
     let modules = crate::collect_modules(db, false, sink)?;
     super::collect_paramsets(db, &modules, sink)
 }
 
-/// Collects the binding plan of every paramset, including the chained ones that
-/// the public guard rejects, after successful frontend validation.
+/// Collects every binding plan through the public frontend/backend boundary.
 fn plans(db: &CompilationDB, sink: &mut ConsoleSink) -> Option<Vec<super::ParamsetInfo>> {
-    let modules = crate::collect_modules(db, false, sink)?;
-    let cu = db.compilation_unit();
-    cu.diagnostics(db, sink);
-    if sink.summary(&cu.name(db)) {
-        return None;
-    }
-    let plans = cu
-        .paramsets(db)
-        .into_iter()
-        .map(|paramset| super::ParamsetInfo::collect(db, cu, &modules, paramset, sink))
-        .collect();
-    (!sink.summary(&cu.name(db))).then_some(plans)
+    paramsets(db, sink)
 }
 
 /// Name-based views of binding plans: declaration IDs are not meaningful output.
@@ -503,7 +491,7 @@ fn binding_plans_retain_paramset_layers_without_parameters() {
 }
 
 #[test]
-fn rejects_paramsets_without_a_direct_module_base() {
+fn collects_paramsets_with_a_paramset_base() {
     let src = indoc! {r#"
         module resistor;
         endmodule
@@ -515,19 +503,13 @@ fn rejects_paramsets_without_a_direct_module_base() {
         endparamset
     "#};
     let db = CompilationDB::new_virtual(src).unwrap();
-    let mut buf = Buffer::no_color();
-    {
-        let mut sink = ConsoleSink::buffer(&db, &mut buf);
-        sink.annonymize_paths();
-        assert!(paramsets(&db, &mut sink).is_none());
-    }
-    expect_test::expect![[r#"
-        error: chained paramset 'second' is not yet supported for compilation
-
-        error: could not compile `root.va` due to 1 previous errors
-
-    "#]]
-    .assert_eq(&String::from_utf8(buf.into_inner()).unwrap());
+    let collected = paramsets(&db, &mut ConsoleSink::new(&db)).unwrap();
+    assert_eq!(collected.len(), 2);
+    assert_eq!(
+        collected[1].paramsets,
+        db.compilation_unit().paramsets(&db).into_iter().rev().collect::<Vec<_>>()
+    );
+    assert_eq!(collected[1].base_module, collected[0].base_module);
 }
 
 #[test]

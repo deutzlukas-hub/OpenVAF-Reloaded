@@ -30,17 +30,6 @@ pub fn collect_paramsets(
         return None;
     }
 
-    // Resolution precedes backend readiness: keep public chain compilation
-    // guarded until typed lowering, checks, and private storage are complete.
-    for paramset in cu.paramsets(db) {
-        if paramset.base_module(db).is_none() {
-            sink.add_diagnostic(&ChainedParamsetNotReady(paramset.name(db)), cu.root_file(), db);
-        }
-    }
-    if sink.summary(&cu.name(db)) {
-        return None;
-    }
-
     let paramsets = cu
         .paramsets(db)
         .into_iter()
@@ -65,7 +54,6 @@ pub struct ParamsetInfo {
 
 impl ParamsetInfo {
     // Requires successful frontend validation, including acyclic base links.
-    // Public callers must also pass the readiness guard in collect_paramsets.
     fn collect(
         db: &CompilationDB,
         cu: CompilationUnit,
@@ -249,17 +237,6 @@ impl ParamsetInfo {
 struct DuplicateParamsetAssignment {
     paramset: String,
     target: String,
-}
-
-struct ChainedParamsetNotReady(String);
-
-impl Diagnostic for ChainedParamsetNotReady {
-    fn build_report(&self, _root_file: FileId, _db: &dyn BaseDB) -> Report {
-        Report::error().with_message(format!(
-            "chained paramset '{}' is not yet supported for compilation",
-            self.0
-        ))
-    }
 }
 
 impl Diagnostic for DuplicateParamsetAssignment {
