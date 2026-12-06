@@ -398,3 +398,43 @@ fn folded_intermediate_values_keep_checks_against_configurable_bounds() {
         });
     }
 }
+
+#[test]
+fn chained_storage_fixture_preserves_effective_phases_and_private_mir_outputs() {
+    let source = include_str!("../../../../test_data/paramset/chained_storage.va");
+    for name in ["top", "sibling"] {
+        with_compiled(source, name, |db, plan, compiled| {
+            assert_eq!(plan.params.len(), 2);
+            assert_eq!(plan.paramsets.len(), 2);
+            assert_eq!(
+                plan.hidden_params
+                    .iter()
+                    .map(|hidden| (hidden.param.name(db), hidden.is_instance))
+                    .collect::<Vec<_>>(),
+                [
+                    ("seed".to_owned(), false),
+                    ("steps".to_owned(), true),
+                    ("scale".to_owned(), true),
+                    ("gain".to_owned(), true),
+                    ("bias".to_owned(), true),
+                ]
+            );
+            assert!(compiled.hidden_param_constants.is_empty());
+            let seed = plan.hidden_params[0].param;
+            assert!(compiled.model_param_intern.outputs.contains_key(&PlaceKind::Param(seed)));
+            assert!(compiled
+                .init
+                .intern
+                .is_param_live(&compiled.init.func, &ParamKind::Param(seed)));
+            for hidden in &plan.hidden_params[1..] {
+                // Ancestor model attributes cannot create model copies of effective
+                // instance bindings. OSDI loader tests exercise their private storage.
+                assert!(!compiled
+                    .model_param_intern
+                    .outputs
+                    .contains_key(&PlaceKind::Param(hidden.param)));
+                assert!(compiled.init.intern.outputs.contains_key(&PlaceKind::Param(hidden.param)));
+            }
+        });
+    }
+}
