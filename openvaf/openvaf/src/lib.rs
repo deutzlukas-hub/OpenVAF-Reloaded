@@ -10,6 +10,7 @@ extern crate llvm_sys_211 as llvm_sys;
 #[cfg(feature = "llvm22")]
 extern crate llvm_sys_221 as llvm_sys;
 
+use std::collections::HashSet;
 use std::fs::{create_dir_all, remove_file};
 use std::io::Write;
 use std::time::Instant;
@@ -24,7 +25,10 @@ use linker::link;
 pub use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::LLVMBackend;
 pub use paths::AbsPathBuf;
-use sim_back::{collect_modules, collect_paramsets, print_intern, print_module, DeviceInfo};
+use sim_back::{
+    collect_modules, collect_paramsets, print_intern, print_module, DeviceInfo, ModuleInfo,
+    ParamsetInfo,
+};
 pub use target::host_triple;
 pub use target::spec::{get_target_names, Target};
 use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
@@ -203,19 +207,7 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
         } else {
             return Ok(CompilationTermination::FatalDiagnostic);
         };
-    // Paramset bases supply behavior internally, not separate exported devices.
-    let mut devices: Vec<_> = modules
-        .iter()
-        .filter(|module| !paramsets.iter().any(|paramset| paramset.base_module == module.module))
-        .map(DeviceInfo::Module)
-        .collect();
-    devices.extend(paramsets.iter().map(|paramset| {
-        let base = modules
-            .iter()
-            .find(|base| base.module == paramset.base_module)
-            .expect("paramset base module was collected");
-        DeviceInfo::Paramset(paramset, base)
-    }));
+    let devices = select_devices(&modules, &paramsets);
 
     let back = LLVMBackend::new(&opts.codegen_opts, &opts.target, opts.target_cpu.clone(), &[]);
     if opts.dry_run {
@@ -322,4 +314,31 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
     writeln!(&mut stderr, " building {} in {:.2}s", opts.input.file_name().unwrap(), seconds)?;
 
     Ok(CompilationTermination::Compiled { lib_file })
+}
+
+fn select_devices<'a>(
+    modules: &'a [ModuleInfo],
+    paramsets: &'a [ParamsetInfo],
+) -> Vec<DeviceInfo<'a>> {
+    // P3: ancestor definitions supply internal bindings/behavior, not exports.
+    // Use resolved identities so shared and forward-declared bases are order-independent.
+    let intermediate_paramsets: HashSet<_> =
+        paramsets.iter().flat_map(|plan| plan.paramsets.iter().skip(1).copied()).collect();
+    let mut devices: Vec<_> = modules
+        .iter()
+        .filter(|module| !paramsets.iter().any(|paramset| paramset.base_module == module.module))
+        .map(DeviceInfo::Module)
+        .collect();
+    devices.extend(
+        paramsets.iter().filter(|plan| !intermediate_paramsets.contains(&plan.paramsets[0])).map(
+            |paramset| {
+                let base = modules
+                    .iter()
+                    .find(|base| base.module == paramset.base_module)
+                    .expect("paramset base module was collected");
+                DeviceInfo::Paramset(paramset, base)
+            },
+        ),
+    );
+    devices
 }
