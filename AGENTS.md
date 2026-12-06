@@ -23,6 +23,7 @@ When setting up a worktree for agent work:
 Check that the destination has `AGENTS.md` and the named specs before starting. Preserve any existing destination edits. Regenerate local build setup as needed using the instructions below.
 
 ## Build and verification
+- Before developing tests, selecting local versus checked-in coverage, or completing feature verification, read [Compiler test policy](.opencode/context/testing-policy.md).
 - The executable is `openvaf-r` from package `openvaf-driver`; the compiler library is the separate `openvaf` package. LLVM-backed crates have **no default LLVM feature**. Use one matching feature and installed LLVM prefix (e.g. `LLVM_SYS_211_PREFIX=/usr/lib/llvm-21` with `--features llvm21`); do not blindly run bare workspace `cargo build`/`cargo test`.
 - `./configure` selects installed LLVM 18–21 (newest first) and writes ignored `.llvm-version`; `./build.sh --release`, `./build.sh --test`, and `./build.sh --clippy` load that file, set the LLVM prefix/PATH, and pass the feature. For focused Cargo arguments use `./build.sh --test -- --package openvaf --test integration <filter>`. The manifests also define `llvm22`, but `configure`/`build.sh` do not support it.
 - For direct, focused runs: `cargo test -p openvaf --features llvm21 --test integration -- <filter>` (set the matching `LLVM_SYS_211_PREFIX` and LLVM `bin` on PATH). CI builds/tests LLVM-backed packages individually (`openvaf-driver`, `openvaf`, `osdi`, `mir_llvm`) to avoid workspace feature unification compiling multiple llvm-sys versions.
