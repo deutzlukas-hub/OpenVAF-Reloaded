@@ -273,6 +273,109 @@ fn invalid_parameter(
 }
 
 #[test]
+fn instance_dependent_bounds_check_model_values_without_reinitializing_them() {
+    for assignment in [None, Some(""), Some(".r = value;"), Some(".r = 5;")] {
+        let source = match assignment {
+            None => r#"
+                module base;
+                    (* type="instance" *) parameter real limit = 10;
+                    parameter real r = 5 from [0:limit] exclude limit - 1;
+                endmodule
+            "#
+            .to_owned(),
+            Some(assignment) => format!(
+                r#"
+                module base;
+                    parameter real limit = 10;
+                    parameter real r = 5 from [0:limit] exclude limit - 1;
+                endmodule
+                paramset ps base;
+                    parameter real value = 5;
+                    (* type="instance" *) parameter real pi = 10;
+                    .limit = pi;
+                    {assignment}
+                endparamset
+                "#
+            ),
+        };
+        let db = CompilationDB::new_virtual(&source).unwrap();
+        let mut sink = ConsoleSink::new(&db);
+        let modules = crate::collect_modules(&db, false, &mut sink).unwrap();
+        let plans = crate::collect_paramsets(&db, &modules, &mut sink).unwrap();
+        let mut literals = Rodeo::new();
+        let compiled = if assignment.is_none() {
+            CompiledModule::new_from_module(
+                &db,
+                &modules[0],
+                &mut literals,
+                false,
+                false,
+                true,
+                false,
+            )
+        } else {
+            CompiledModule::new_from_paramset(
+                &db,
+                &plans[0],
+                &modules[0],
+                &mut literals,
+                false,
+                false,
+                true,
+                false,
+            )
+        };
+        assert!(compiled.model_param_setup.validate());
+        assert!(compiled.init.func.validate());
+        let r = compiled
+            .info
+            .params()
+            .keys()
+            .copied()
+            .chain(compiled.info.hidden_params().iter().map(|hidden| hidden.param))
+            .find(|param| param.name(&db) == "r")
+            .unwrap();
+        assert!(compiled.model_param_intern.outputs.contains_key(&PlaceKind::Param(r)));
+        assert!(!compiled.init.intern.outputs.contains_key(&PlaceKind::Param(r)));
+        // Instance checks must read the model value without reinitializing it.
+        for (instance, limit) in [(false, 10.0), (true, 4.0), (true, 10.0), (true, 6.0)] {
+            let (func, intern) = if instance {
+                (&compiled.init.func, &compiled.init.intern)
+            } else {
+                (&compiled.model_param_setup, &compiled.model_param_intern)
+            };
+            let calls: TiVec<mir::FuncRef, _> = intern
+                .callbacks
+                .iter()
+                .map(|_| (invalid_parameter as mir_interpret::Func<'_>, std::ptr::null_mut()))
+                .collect();
+            let args: TiVec<mir::Param, Data> = intern
+                .params
+                .iter()
+                .map(|(kind, _)| match *kind {
+                    ParamKind::Param(param) => match param.name(&db).as_str() {
+                        "pi" | "limit" => Data::from(limit),
+                        "r" | "value" => Data::from(5.0),
+                        _ => Data::UNDEF,
+                    },
+                    ParamKind::ParamGiven { param } => {
+                        Data::from(instance && matches!(param.name(&db).as_str(), "pi" | "limit"))
+                    }
+                    _ => Data::UNDEF,
+                })
+                .collect();
+            let mut interpreter = Interpreter::new(func, &calls, &args);
+            interpreter.run();
+            assert_eq!(
+                interpreter.state.exit_code(),
+                (instance && limit != 10.0).then_some(1),
+                "assignment={assignment:?}, instance={instance}, limit={limit}"
+            );
+        }
+    }
+}
+
+#[test]
 fn folding_preserves_from_and_exclude_checks_in_both_setup_phases() {
     for instance in [false, true] {
         for (delta, invalid) in [("-2", false), ("+1", true), ("-1", true)] {

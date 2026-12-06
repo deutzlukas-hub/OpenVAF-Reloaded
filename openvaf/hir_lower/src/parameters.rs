@@ -57,6 +57,7 @@ impl HirInterner {
         build_stores: bool,
         params: &[Parameter],
         hidden_params: &[(Parameter, Option<ParamsetAssignment>)],
+        deferred_bounds_checks: &[Parameter],
     ) {
         let mut default_vals = if build_stores { vec![GRAVESTONE; params.len()] } else { vec![] };
 
@@ -87,6 +88,8 @@ impl HirInterner {
             let body = param.init(db);
             let ty = param.ty(db);
             let bounds = param.bounds(db);
+            // Defer only bounds checks; initialize the value in its original setup phase.
+            let bounds = if deferred_bounds_checks.contains(&param) { &[][..] } else { &*bounds };
 
             let ops = CmpOps::from_ty(&ty);
             let invalid = ctx.dec_callback(CallBackKind::ParamInfo(ParamInfoKind::Invalid, param));
@@ -99,7 +102,7 @@ impl HirInterner {
                         let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
                         ctx.check_param(
                             param_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::From,
                             ops,
@@ -108,7 +111,7 @@ impl HirInterner {
                         );
                         ctx.check_param(
                             param_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::Exclude,
                             ops,
@@ -127,7 +130,7 @@ impl HirInterner {
                         let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
                         ctx.check_param(
                             default_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::From,
                             ops,
@@ -136,7 +139,7 @@ impl HirInterner {
                         );
                         ctx.check_param(
                             default_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::Exclude,
                             ops,
@@ -297,7 +300,7 @@ impl HirInterner {
             let mut ctx = BodyLoweringCtx { ctx: &mut ctx, body: body.borrow(), path: "" };
             ctx.check_param(
                 param_val,
-                &bounds,
+                bounds,
                 &precomputed_vals,
                 ConstraintKind::From,
                 ops,
@@ -306,7 +309,7 @@ impl HirInterner {
             );
             ctx.check_param(
                 param_val,
-                &bounds,
+                bounds,
                 &precomputed_vals,
                 ConstraintKind::Exclude,
                 ops,
@@ -324,6 +327,42 @@ impl HirInterner {
             *val = replace(&mut self.outputs[&PlaceKind::Param(param)], Some(output_val).into())
                 .unwrap_unchecked();
         }
+    }
+
+    pub fn insert_param_bounds_checks(
+        &mut self,
+        db: &CompilationDB,
+        func: &mut Function,
+        literals: &mut Rodeo,
+        params: &[Parameter],
+    ) {
+        if params.is_empty() {
+            return;
+        }
+        let mut ctx = FunctionBuilderContext::default();
+        let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
+        let mut ctx = LoweringCtx::new(db, builder, true, self);
+        for &param in params {
+            let value = ctx.use_param(ParamKind::Param(param));
+            let invalid = ctx.dec_callback(CallBackKind::ParamInfo(ParamInfoKind::Invalid, param));
+            let exit = ctx.create_block();
+            let body = param.init(db);
+            let mut body = BodyLoweringCtx { ctx: &mut ctx, body: body.borrow(), path: "" };
+            for kind in [ConstraintKind::From, ConstraintKind::Exclude] {
+                body.check_param(
+                    value,
+                    &param.bounds(db),
+                    &[],
+                    kind,
+                    CmpOps::from_ty(&param.ty(db)),
+                    invalid,
+                    exit,
+                );
+            }
+            ctx.switch_to_block(exit);
+        }
+        ctx.ensured_sealed();
+        ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
     }
 }
 

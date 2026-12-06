@@ -515,6 +515,44 @@ fn independently_compiled_intermediate_retains_public_given_flags() {
 }
 
 #[test]
+fn chained_model_value_checks_wait_for_instance_bounds() {
+    with_compiled(
+        r#"
+        module core;
+            parameter real limit = 10;
+            parameter real r = 5 from [0:limit];
+        endmodule
+        paramset middle core;
+            parameter real ceiling = 10;
+            .limit = ceiling;
+        endparamset
+        paramset top middle;
+            (* type="instance" *) parameter real pi = 10;
+            .ceiling = pi;
+        endparamset
+        "#,
+        "top",
+        |db, plan, compiled| {
+            let r = plan.hidden_params.iter().find(|p| p.param.name(db) == "r").unwrap();
+            assert!(!r.is_instance);
+            assert!(compiled.model_param_intern.outputs.contains_key(&PlaceKind::Param(r.param)));
+            assert!(!compiled.init.intern.outputs.contains_key(&PlaceKind::Param(r.param)));
+            let public = *plan.params.keys().next().unwrap();
+            for limit in [4.0, 10.0] {
+                run_setup(
+                    &compiled.init.func,
+                    &compiled.init.intern,
+                    &[(public, Data::from(limit))],
+                    |interpreter| {
+                        assert_eq!(interpreter.state.exit_code(), (limit < 5.0).then_some(1));
+                    },
+                );
+            }
+        },
+    );
+}
+
+#[test]
 fn chained_storage_fixture_preserves_effective_phases_and_private_mir_outputs() {
     // Kept inline so this committed test has no dependency on loose fixtures.
     let source = r#"

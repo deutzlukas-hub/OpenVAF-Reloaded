@@ -646,8 +646,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                             .into_boxed_slice(),
                             num_state: 0,
                         })
-                    } else if let Some(id) =
-                        inst_data.params.get_index_of(&OsdiInstanceParam::User(*param))
+                    } else if let Some(id) = inst_data
+                        .params
+                        .get_index_of(&OsdiInstanceParam::User(*param))
+                        .or_else(|| {
+                            // Instance-time bounds failures keep the model parameter's existing public ID.
+                            model_data
+                                .params
+                                .get_index_of(param)
+                                .map(|id| id + inst_data.params.len())
+                        })
                     {
                         let err_param = cx.const_unsigned_int(id as u32);
                         CallbackFun::Prebuilt(BuiltCallbackFun {

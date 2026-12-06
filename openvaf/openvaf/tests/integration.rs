@@ -1000,6 +1000,95 @@ fn test_adc() -> Result<()> {
     Ok(())
 }
 
+fn instance_dependent_model_bounds() -> Result<()> {
+    for compact in [false, true] {
+        for assignment in [None, Some(".r = value;"), Some(".r = 5;")] {
+            let source = match assignment {
+                None => r#"
+                    module base;
+                        (* type="instance" *) parameter real limit = 10;
+                        parameter real r = 5 from [0:limit] exclude limit - 1;
+                    endmodule
+                "#
+                .to_owned(),
+                Some(assignment) => format!(
+                    r#"
+                    module base;
+                        parameter real limit = 10;
+                        parameter real r = 5 from [0:limit] exclude limit - 1;
+                    endmodule
+                    paramset ps base;
+                        parameter real value = 5;
+                        (* type="instance" *) parameter real pi = 10;
+                        .limit = pi;
+                        {assignment}
+                    endparamset
+                    "#
+                ),
+            };
+            let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf-bounds-{}", stdx::unique_suffix()));
+            std::fs::create_dir_all(&dir)?;
+            let input = dir.join("bounds.va");
+            std::fs::write(&input, source)?;
+            let devices = compile_and_load_modules(&input, compact);
+            assert_eq!(devices.len(), 1);
+            let desc = &devices[0];
+            let id = |name: &str| {
+                desc.params()
+                    .iter()
+                    .position(|param| unsafe { load::osdi_str(*param.name) == name })
+                    .unwrap() as u32
+            };
+            let model = desc.new_model();
+            let value = if assignment == Some(".r = 5;") { 5.0 } else { 7.0 };
+            if assignment.is_none() {
+                model.set_real_param(id("r"), value);
+            } else {
+                model.set_real_param(id("value"), value);
+            }
+            model.process_params()?;
+            let snapshot = unsafe {
+                std::slice::from_raw_parts(model.data as *const u8, desc.model_size as usize)
+                    .to_vec()
+            };
+            let mut instances = [model.new_instance(), model.new_instance()];
+            for (index, limit, invalid) in [
+                (0, 10.0, false),
+                (1, 4.0, true),
+                (0, 10.0, false),
+                (1, value + 1.0, true),
+                (1, 10.0, false),
+            ] {
+                let instance = &mut instances[index];
+                let ptr = desc.access(
+                    instance.data,
+                    model.data,
+                    id(if assignment.is_none() { "limit" } else { "pi" }),
+                    load::ACCESS_FLAG_SET | load::ACCESS_FLAG_INSTANCE,
+                ) as *mut f64;
+                assert!(!ptr.is_null());
+                unsafe { *ptr = limit };
+                let result = instance.process_params(&model, desc.num_terminals, 300.0);
+                assert_eq!(result.is_err(), invalid, "assignment={assignment:?}, limit={limit}");
+                if invalid && assignment.is_none() {
+                    assert!(result.unwrap_err().to_string().contains("parameter 'r'"));
+                }
+                assert_eq!(
+                    unsafe {
+                        std::slice::from_raw_parts(
+                            model.data as *const u8,
+                            desc.model_size as usize,
+                        )
+                    },
+                    snapshot
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 harness! {
     // TODO: run this in CI, somehow this test is flakey tough regarding the linker invocation (and really slow)
     Test::from_dir("integration", &integration_test, &ignore_dev_tests, &project_root().join("integration_tests")),
@@ -1011,6 +1100,7 @@ harness! {
     Test::from_dir_filtered("vacask_spice_sn", &vacask_spice_sn_test, &is_va_file, &ignore_dev_tests, &vacask_devices().join("spice/sn")),
     [
         Test::new("arrays", &test_arrays),
+        Test::new("instance_dependent_model_bounds", &instance_dependent_model_bounds),
         Test::new("cross_latch", &test_cross_latch),
         Test::new("laplace_nd_int", &test_laplace_nd_int),
         Test::new("vector_ports", &test_vector_ports),
