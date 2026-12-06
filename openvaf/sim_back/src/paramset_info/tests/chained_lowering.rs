@@ -516,7 +516,41 @@ fn independently_compiled_intermediate_retains_public_given_flags() {
 
 #[test]
 fn chained_storage_fixture_preserves_effective_phases_and_private_mir_outputs() {
-    let source = include_str!("../../../../test_data/paramset/chained_storage.va");
+    // Kept inline so this committed test has no dependency on loose fixtures.
+    let source = r#"
+        `include "disciplines.vams"
+        module core(inout p, inout n);
+            electrical p, n;
+            parameter real gain = 1;
+            parameter real bias = gain + 1;
+            (* desc="effective conductance" *) real conductance;
+            analog begin
+                conductance = bias;
+                I(p, n) <+ V(p, n) * conductance;
+            end
+        endmodule
+
+        paramset middle core;
+            parameter real seed = 1;
+            (* type="model" *) parameter integer steps = 2;
+            parameter real scale = steps * seed;
+            .gain = scale;
+        endparamset
+
+        paramset top middle;
+            parameter real offset = 2;
+            (* type="instance" *) parameter real drive = 2.6;
+            .seed = offset;
+            .steps = drive;
+        endparamset
+
+        paramset sibling middle;
+            parameter real offset = 3;
+            (* type="instance" *) parameter real drive = 4.6;
+            .seed = offset;
+            .steps = drive;
+        endparamset
+    "#;
     for name in ["top", "sibling"] {
         with_compiled(source, name, |db, plan, compiled| {
             assert_eq!(plan.params.len(), 2);
