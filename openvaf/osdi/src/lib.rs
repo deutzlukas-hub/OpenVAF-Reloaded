@@ -29,7 +29,7 @@ use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::{CodegenCx, LLVMBackend};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
-use sim_back::{CompiledModule, DeviceInfo};
+use sim_back::{CompiledModule, DeviceInfo, ParamsetBase};
 use stdx::{impl_debug_display, impl_idx_from, unique_suffix};
 use target::spec::Target;
 use typed_indexmap::TiSet;
@@ -468,9 +468,15 @@ impl OsdiModule<'_> {
         }
 
         for hidden in self.info.hidden_params() {
+            let (kind, owner) = match hidden.owner {
+                ParamsetBase::Module(module) => ("module", module.name(db)),
+                ParamsetBase::Paramset(paramset) => ("paramset", paramset.name(db)),
+            };
             literals.get_or_intern(setup::hidden_param_bounds_message(
                 &self.info.name(db),
                 &hidden.param.name(db),
+                &owner,
+                kind,
             ));
         }
 

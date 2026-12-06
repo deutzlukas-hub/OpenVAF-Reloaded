@@ -13,7 +13,7 @@ use mir::ControlFlowGraph;
 use mir_llvm::{
     Builder, BuilderVal, BuiltCallbackFun, CallbackFun, CodegenCx, InlineCallbackBuilder, UNNAMED,
 };
-use sim_back::SimUnknownKind;
+use sim_back::{ParamsetBase, SimUnknownKind};
 
 use crate::bitfield::is_flag_set;
 use crate::compilation_unit::{general_callbacks, OsdiCompilationUnit};
@@ -86,8 +86,15 @@ impl<'ll> InlineCallbackBuilder<'ll> for VoidAbortCallback {
     }
 }
 
-pub(crate) fn hidden_param_bounds_message(paramset: &str, parameter: &str) -> String {
-    format!("base module parameter `{parameter}` is out of bounds in paramset `{paramset}`")
+pub(crate) fn hidden_param_bounds_message(
+    paramset: &str,
+    parameter: &str,
+    owner: &str,
+    kind: &str,
+) -> String {
+    format!(
+        "parameter `{parameter}` of base {kind} `{owner}` is out of bounds in paramset `{paramset}`"
+    )
 }
 
 impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
@@ -266,10 +273,19 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
-                if self.module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
+                if let Some(hidden) =
+                    self.module.info.hidden_params().iter().find(|hidden| hidden.param == *param)
+                {
+                    // Resolve the canonical owner, not an assignment alias or the public interface.
+                    let (kind, owner) = match hidden.owner {
+                        ParamsetBase::Module(module) => ("module", module.name(self.db)),
+                        ParamsetBase::Paramset(paramset) => ("paramset", paramset.name(self.db)),
+                    };
                     let message = hidden_param_bounds_message(
                         &self.module.info.name(self.db),
                         &param.name(self.db),
+                        &owner,
+                        kind,
                     );
                     let cb = CallbackFun::Prebuilt(BuiltCallbackFun {
                         fun_ty: invalid_hidden_param_err.0,
@@ -604,10 +620,20 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             let cb = match call {
                 CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) => {
-                    if module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
+                    if let Some(hidden) =
+                        module.info.hidden_params().iter().find(|hidden| hidden.param == *param)
+                    {
+                        let (kind, owner) = match hidden.owner {
+                            ParamsetBase::Module(module) => ("module", module.name(self.db)),
+                            ParamsetBase::Paramset(paramset) => {
+                                ("paramset", paramset.name(self.db))
+                            }
+                        };
                         let message = hidden_param_bounds_message(
                             &module.info.name(self.db),
                             &param.name(self.db),
+                            &owner,
+                            kind,
                         );
                         CallbackFun::Prebuilt(BuiltCallbackFun {
                             fun_ty: invalid_hidden_param_err.0,

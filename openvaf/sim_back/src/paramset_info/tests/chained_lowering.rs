@@ -400,6 +400,121 @@ fn folded_intermediate_values_keep_checks_against_configurable_bounds() {
 }
 
 #[test]
+fn chained_given_flags_are_independent_at_each_boundary() {
+    for incoming in [false, true] {
+        for outgoing in [false, true] {
+            let source = r#"
+                module core;
+                    parameter real x = 2;
+                    aliasparam value = x;
+                    parameter integer reported = 0;
+                    parameter integer observed = $param_given(value);
+                endmodule
+                paramset middle core;
+                    (* type="instance" *) parameter real x = 2;
+                    aliasparam value = x;
+                    OUTGOING
+                    .reported = $param_given(value);
+                endparamset
+                paramset top middle;
+                    (* type="instance" *) parameter real x = 2;
+                    INCOMING
+                endparamset
+            "#
+            .replace("INCOMING", if incoming { ".value = x;" } else { "" })
+            .replace("OUTGOING", if outgoing { ".value = x;" } else { "" });
+            with_compiled(&source, "top", |db, plan, compiled| {
+                let public = *plan.params.keys().next().unwrap();
+                let intern = &compiled.init.intern;
+                let func = &compiled.init.func;
+                // P2: forwarding a default is still explicit; each alias targets
+                // its own canonical declaration, even with repeated names.
+                for (name, expected) in [("reported", incoming), ("observed", outgoing)] {
+                    let param = plan
+                        .hidden_params
+                        .iter()
+                        .find(|hidden| hidden.param.name(db) == name)
+                        .unwrap()
+                        .param;
+                    let value = output(intern, param);
+                    assert_eq!(
+                        func.dfg.value_def(strip_optbarrier(func, value)).as_const(),
+                        Some(Const::Int(i32::from(expected)))
+                    );
+                    for supplied in
+                        [vec![], vec![(public, Data::from(2.0))], vec![(public, Data::from(9.0))]]
+                    {
+                        run_setup(func, intern, &supplied, |interpreter| {
+                            assert_eq!(interpreter.state.exit_code(), None);
+                            assert_eq!(interpreter.state.read::<i32>(value), i32::from(expected));
+                        });
+                    }
+                }
+                for (func, intern) in [
+                    (&compiled.model_param_setup, &compiled.model_param_intern),
+                    (&compiled.init.func, &compiled.init.intern),
+                    (&compiled.eval, &compiled.intern),
+                ] {
+                    for hidden in &plan.hidden_params {
+                        assert!(!intern
+                            .is_param_live(func, &ParamKind::ParamGiven { param: hidden.param }));
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn independently_compiled_intermediate_retains_public_given_flags() {
+    let source = r#"
+        module core;
+            parameter real x = 2;
+            parameter integer reported = 0;
+            parameter integer observed = $param_given(x);
+        endmodule
+        paramset middle core;
+            (* type="instance" *) parameter real x = 2;
+            aliasparam value = x;
+            .x = value;
+            .reported = $param_given(value);
+        endparamset
+        paramset top middle;
+            .value = 2;
+        endparamset
+    "#;
+    for name in ["top", "middle"] {
+        with_compiled(source, name, |db, plan, compiled| {
+            let intern = &compiled.init.intern;
+            let func = &compiled.init.func;
+            let hidden =
+                |name| plan.hidden_params.iter().find(|p| p.param.name(db) == name).unwrap().param;
+            let public = plan.params.keys().next().copied();
+            if let Some(public) = public {
+                assert!(intern.is_param_live(func, &ParamKind::ParamGiven { param: public }));
+            }
+            for given in [false, true] {
+                let supplied = public
+                    .filter(|_| given)
+                    .map(|param| vec![(param, Data::from(2.0))])
+                    .unwrap_or_default();
+                run_setup(func, intern, &supplied, |interpreter| {
+                    assert_eq!(interpreter.state.exit_code(), None);
+                    assert_eq!(
+                        interpreter.state.read::<i32>(output(intern, hidden("reported"))),
+                        i32::from(name == "top" || given)
+                    );
+                    assert_eq!(
+                        interpreter.state.read::<i32>(output(intern, hidden("observed"))),
+                        1
+                    );
+                });
+            }
+        });
+    }
+}
+
+#[test]
 fn chained_storage_fixture_preserves_effective_phases_and_private_mir_outputs() {
     let source = include_str!("../../../../test_data/paramset/chained_storage.va");
     for name in ["top", "sibling"] {
