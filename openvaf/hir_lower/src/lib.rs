@@ -370,7 +370,6 @@ impl Default for HirInterner {
 }
 
 impl HirInterner {
-
     fn contains_ddx(
         ddx_calls: &mut AHashMap<FuncRef, (HybridBitSet<Unknown>, HybridBitSet<Unknown>)>,
         func: &Function,
