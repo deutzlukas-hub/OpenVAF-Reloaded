@@ -82,7 +82,7 @@ impl HirInterner {
         }
         let body = module.analog_initial_block(db);
         let path = module.name(db);
-        BodyLoweringCtx { ctx: &mut ctx, body: body.borrow(), path: &path }.lower_entry_stmts();
+        BodyLoweringCtx::new(&mut ctx, body.borrow(), &path).lower_entry_stmts();
 
         let mut init = AHashMap::default();
         for (var, param) in vars {

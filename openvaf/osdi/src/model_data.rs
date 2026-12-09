@@ -1,7 +1,8 @@
 use core::ptr::NonNull;
 use std::hash::BuildHasherDefault;
 
-use hir::{CompilationDB, Parameter};
+use hir::{CompilationDB, ExprId, Parameter};
+use hir_lower::PlaceKind;
 use indexmap::IndexMap;
 use llvm_sys::core::{LLVMBuildLoad2, LLVMBuildStore, LLVMBuildStructGEP2};
 use llvm_sys::LLVMValue as Value;
@@ -19,6 +20,7 @@ pub struct OsdiModelData<'ll> {
     pub params: IndexMap<Parameter, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
     pub ty: &'ll llvm_sys::LLVMType,
     pub hidden_params: IndexMap<Parameter, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
+    pub global_samples: IndexMap<(Parameter, ExprId), u32, BuildHasherDefault<FxHasher>>,
 }
 
 impl<'ll> OsdiModelData<'ll> {
@@ -44,7 +46,12 @@ impl<'ll> OsdiModelData<'ll> {
             .info
             .hidden_params()
             .iter()
-            .filter(|hidden| !hidden.is_instance)
+            .filter(|hidden| {
+                cgunit
+                    .model_param_intern
+                    .outputs
+                    .contains_key(&hir_lower::PlaceKind::Param(hidden.param))
+            })
             .filter(|hidden| !cgunit.hidden_param_constants.contains_key(&hidden.param))
             .map(|hidden| (hidden.param, lltype(&hidden.param.ty(db), cx)))
             .collect();
@@ -53,12 +60,20 @@ impl<'ll> OsdiModelData<'ll> {
         fields.extend(params.values().copied());
         fields.extend(inst_params.values());
         fields.extend(hidden_params.values().copied());
+        let mut global_samples = IndexMap::default();
+        for output in cgunit.model_param_intern.outputs.keys() {
+            if let PlaceKind::GlobalRandomSample { param, expr } = output {
+                let elem = fields.len() as u32;
+                global_samples.insert((*param, *expr), elem);
+                fields.push(cx.ty_double());
+            }
+        }
 
         let name = &cgunit.sym;
         let name = format!("osdi_model_data_{name}");
         let ty = cx.ty_struct(&name, &fields);
 
-        OsdiModelData { param_given, params, ty, hidden_params }
+        OsdiModelData { param_given, params, ty, hidden_params, global_samples }
     }
 
     pub fn param_elem(&self, param: Parameter) -> Option<u32> {
@@ -108,6 +123,16 @@ impl<'ll> OsdiModelData<'ll> {
             self.hidden_param_elem(inst_data, pos as u32),
             cx,
         ))
+    }
+
+    pub fn global_sample_loc(
+        &self,
+        cx: &CodegenCx<'_, 'll>,
+        param: Parameter,
+        expr: ExprId,
+        model: &'ll llvm_sys::LLVMValue,
+    ) -> MemLoc<'ll> {
+        MemLoc::struct_gep(model, self.ty, cx.ty_double(), self.global_samples[&(param, expr)], cx)
     }
     pub unsafe fn param_ptr(
         &self,

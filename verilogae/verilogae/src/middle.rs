@@ -129,12 +129,28 @@ pub fn build_param_init_mir(
     db: &CompilationDB,
     info: &ModelInfo,
     literals: &mut Rodeo,
-) -> (Function, HirInterner) {
+) -> anyhow::Result<(Function, HirInterner)> {
     let mut func = Function::default();
     let mut intern = HirInterner::default();
 
     let params: Vec<_> = info.params.keys().copied().collect();
-    intern.insert_param_init(db, &mut func, literals, true, false, &params);
+    intern.insert_param_init(
+        db,
+        &mut func,
+        literals,
+        true,
+        false,
+        &params,
+        &[],
+        &[],
+        hir_lower::SetupPhase::Model,
+    );
 
-    (func, intern)
+    if intern.callbacks.iter().any(|kind| matches!(kind, CallBackKind::Random(_))) {
+        anyhow::bail!(
+            "$rdist_normal requires simulator callbacks, which VerilogAE does not support"
+        );
+    }
+
+    Ok((func, intern))
 }

@@ -1,7 +1,9 @@
 use ahash::AHashMap;
 pub use device_info::DeviceInfo;
 use hir::{BranchWrite, CompilationDB, Node, Parameter};
-use hir_lower::{CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind};
+use hir_lower::{
+    CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind, SetupPhase,
+};
 use lasso::Rodeo;
 use mir::{strip_optbarrier, Const, ControlFlowGraph, Function};
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
@@ -217,14 +219,18 @@ impl<'a> CompiledModule<'a> {
         dump_hs: bool,
     ) -> CompiledModule<'a> {
         let hidden_given = paramset_info::hidden_param_given(device.hidden_params());
+        let mut deferred_bounds_checks = instance_bounds_checks(db, device, literals);
         // Build MIR for model setup first. Its proven constant outputs for
         // hidden base-module parameters are used to optimize eval.
-        let model_hidden: Vec<_> = device
-            .hidden_params()
-            .iter()
-            .filter(|hidden| !hidden.is_instance)
-            .map(|hidden| (hidden.param, hidden.assignment))
-            .collect();
+        let model_hidden = paramset_info::model_setup_hidden_params(db, device.hidden_params());
+        // Model-side projections support global draws, not final instance bounds.
+        for hidden in device.hidden_params().iter().filter(|hidden| hidden.is_instance) {
+            if model_hidden.iter().any(|(param, _)| *param == hidden.param)
+                && !deferred_bounds_checks.contains(&hidden.param)
+            {
+                deferred_bounds_checks.push(hidden.param);
+            }
+        }
         let model_params: Vec<_> = device
             .params()
             .keys()
@@ -241,6 +247,8 @@ impl<'a> CompiledModule<'a> {
             true,
             &model_params,
             &model_hidden,
+            &deferred_bounds_checks,
+            SetupPhase::Model,
         );
         model_param_intern.substitute_param_given(&mut model_param_setup, &hidden_given);
         let mut model_cfg = ControlFlowGraph::new();
@@ -248,11 +256,19 @@ impl<'a> CompiledModule<'a> {
         simplify_cfg(&mut model_param_setup, &mut model_cfg);
         sparse_conditional_constant_propagation(&mut model_param_setup, &model_cfg);
         simplify_cfg(&mut model_param_setup, &mut model_cfg);
+        debug_assert!(model_param_setup.validate());
         // Public default outputs do not prove a configurable parameter constant.
         // Extract only hidden model outputs; shared literal interning keeps
         // string constants valid when transferred into eval.
         let mut hidden_param_constants = AHashMap::new();
         for &(param, _) in &model_hidden {
+            if device
+                .hidden_params()
+                .iter()
+                .any(|hidden| hidden.param == param && hidden.is_instance)
+            {
+                continue;
+            }
             // Output barriers keep handles stable while SCCP replaces values.
             let value = model_param_intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
             let value = strip_optbarrier(&model_param_setup, value);
@@ -354,6 +370,13 @@ impl<'a> CompiledModule<'a> {
             .filter_map(|(param, info)| info.is_instance.then_some(*param))
             .chain(inst_hidden.iter().map(|(param, _)| *param))
             .collect();
+        // Prepending initialization afterward binds these checks to initialized instance values.
+        init.intern.insert_param_bounds_checks(
+            db,
+            &mut init.func,
+            literals,
+            &deferred_bounds_checks,
+        );
         // Add initialization of instance parameters
         init.intern.insert_param_init(
             db,
@@ -363,6 +386,8 @@ impl<'a> CompiledModule<'a> {
             true,
             &inst_params,
             &inst_hidden,
+            &deferred_bounds_checks,
+            SetupPhase::Instance,
         );
         init.intern.substitute_param_given(&mut init.func, &hidden_given);
         init.intern.substitute_param_constants(&mut init.func, &hidden_param_constants);
@@ -372,6 +397,7 @@ impl<'a> CompiledModule<'a> {
         simplify_cfg(&mut init.func, &mut cx.cfg);
         sparse_conditional_constant_propagation(&mut init.func, &cx.cfg);
         simplify_cfg(&mut init.func, &mut cx.cfg);
+        debug_assert!(init.func.validate());
 
         for &(param, _) in &inst_hidden {
             let value = init.intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
@@ -409,4 +435,50 @@ impl<'a> CompiledModule<'a> {
             compact,
         }
     }
+}
+
+fn instance_bounds_checks(
+    db: &CompilationDB,
+    device: DeviceInfo<'_>,
+    literals: &mut Rodeo,
+) -> Vec<Parameter> {
+    let is_instance = |param| {
+        device.params().get(&param).is_some_and(|info| info.is_instance)
+            || device
+                .hidden_params()
+                .iter()
+                .any(|hidden| hidden.param == param && hidden.is_instance)
+    };
+    let hidden_given = paramset_info::hidden_param_given(device.hidden_params());
+    device
+        .params()
+        .keys()
+        .copied()
+        .chain(device.hidden_params().iter().map(|hidden| hidden.param))
+        .filter(|&param| {
+            if param.bounds(db).is_empty() {
+                return false;
+            }
+            // Inspect optimized checks to include function/alias reads but exclude dead dependencies.
+            let mut func = Function::default();
+            let mut intern = HirInterner::default();
+            intern.insert_param_bounds_checks(db, &mut func, literals, &[param]);
+            intern.substitute_param_given(&mut func, &hidden_given);
+            let mut cfg = ControlFlowGraph::new();
+            cfg.compute(&func);
+            simplify_cfg(&mut func, &mut cfg);
+            sparse_conditional_constant_propagation(&mut func, &cfg);
+            simplify_cfg(&mut func, &mut cfg);
+            intern.params.iter().any(|(kind, &value)| {
+                !func.dfg.value_dead(value)
+                    && match *kind {
+                        ParamKind::Param(dep) | ParamKind::ParamGiven { param: dep } => {
+                            dep != param && is_instance(dep)
+                        }
+                        ParamKind::Temperature | ParamKind::PortConnected { .. } => true,
+                        _ => false,
+                    }
+            })
+        })
+        .collect()
 }

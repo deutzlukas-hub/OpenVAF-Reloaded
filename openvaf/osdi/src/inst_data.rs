@@ -1444,7 +1444,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     | ParamKind::FinalStep
                     | ParamKind::PrevState(_)
                     | ParamKind::NewState(_)
-                    | ParamKind::ImplicitUnknown(_) => unreachable!(),
+                    | ParamKind::ImplicitUnknown(_)
+                    | ParamKind::GlobalRandomSample { .. } => unreachable!(),
                 }
             }
             EvalOutput::Cache(slot) => inst_data.cache_slot_ptr(llbuilder, slot, inst_ptr),
@@ -1531,7 +1532,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     | ParamKind::FinalStep
                     | ParamKind::PrevState(_)
                     | ParamKind::NewState(_)
-                    | ParamKind::ImplicitUnknown(_) => unreachable!(),
+                    | ParamKind::ImplicitUnknown(_)
+                    | ParamKind::GlobalRandomSample { .. } => unreachable!(),
                 }
             }
             EvalOutput::Cache(slot) => inst_data.cache_slot_ptr(llbuilder, slot, inst_ptr),

@@ -23,6 +23,38 @@ pub enum RetFlag {
     Limited,
 }
 
+#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
+pub enum RandomKind {
+    Uniform,
+    Normal,
+    Exponential,
+    Poisson,
+    ChiSquare,
+    StudentT,
+    Erlang,
+}
+
+impl RandomKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Uniform => "rdist_uniform",
+            Self::Normal => "rdist_normal",
+            Self::Exponential => "rdist_exponential",
+            Self::Poisson => "rdist_poisson",
+            Self::ChiSquare => "rdist_chi_square",
+            Self::StudentT => "rdist_t",
+            Self::Erlang => "rdist_erlang",
+        }
+    }
+
+    pub fn num_distribution_args(self) -> u16 {
+        match self {
+            Self::Uniform | Self::Normal | Self::Erlang => 2,
+            Self::Exponential | Self::Poisson | Self::ChiSquare | Self::StudentT => 1,
+        }
+    }
+}
+
 impl std::fmt::Display for RetFlag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let txt = match self {
@@ -54,6 +86,7 @@ pub enum CallBackKind {
     FlickerNoise { name: Spur, idx: u32 },
     NoiseTable(Box<NoiseTable>),
     SetRetFlag(RetFlag),
+    Random(RandomKind),
 }
 
 impl CallBackKind {
@@ -167,6 +200,14 @@ impl CallBackKind {
                 name: format!("SetRetFlag[{}]", flag),
                 params: 0,
                 returns: 0,
+                has_sideeffects: true,
+            },
+            CallBackKind::Random(kind) => FunctionSignature {
+                name: kind.name().to_owned(),
+                // Seed, real distribution arguments, then sampling mode.
+                params: kind.num_distribution_args() + 2,
+                returns: 1,
+                // Sampling is observable even when the value is unused.
                 has_sideeffects: true,
             },
         }

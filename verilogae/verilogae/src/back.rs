@@ -74,6 +74,7 @@ pub fn stub_callbacks<'ll>(
                 | CallBackKind::StoreLimit(_)
                 | CallBackKind::LimDiscontinuity
                 | CallBackKind::CollapseHint(_, _)
+                | CallBackKind::Random(_)
                 | CallBackKind::SetRetFlag { .. } => return None,
                 CallBackKind::Analysis => {
                     CallbackFun::Prebuilt(cx.const_callback(&[cx.ty_ptr()], cx.const_int(1)))
@@ -388,6 +389,9 @@ impl CodegenCtx<'_, '_> {
                         codegen.builder.cx.const_bool(false)
                     }
                     // A single evaluation behaves like the first and the last step
+                    ParamKind::GlobalRandomSample { .. } => {
+                        unreachable!("VerilogAE rejects simulator random sampling")
+                    }
                     ParamKind::InitialStep | ParamKind::FinalStep => {
                         codegen.builder.cx.const_bool(true)
                     }
@@ -739,6 +743,9 @@ impl CodegenCtx<'_, '_> {
                         builder.cx.const_bool(false)
                     }
                     // A single evaluation behaves like the first and the last step
+                    ParamKind::GlobalRandomSample { .. } => {
+                        unreachable!("VerilogAE rejects simulator random sampling")
+                    }
                     ParamKind::InitialStep | ParamKind::FinalStep => builder.cx.const_bool(true),
                 };
 

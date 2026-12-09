@@ -9,7 +9,7 @@ use typed_indexmap::TiSet;
 
 use crate::{
     CallBackKind, HiddenStateKey, HirInterner, ImplicitEquation, ImplicitEquationKind, LimitState,
-    ParamKind, PlaceKind,
+    ParamKind, PlaceKind, SetupPhase,
 };
 
 pub struct LoweringCtx<'a, 'c> {
@@ -23,6 +23,8 @@ pub struct LoweringCtx<'a, 'c> {
     /// Compact model: event bodies (`@(initial_step)`) run in every evaluation.
     /// Otherwise they are gated on their events.
     pub compact: bool,
+    /// Setup function; absent during ordinary body lowering.
+    pub setup_phase: Option<SetupPhase>,
     /// We create a dedicated callback for each noise source
     /// by giving each callback a unique index. Kind of ineffcient
     /// but necessary to avoid accidental correlation/opimization.
@@ -70,6 +72,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             tagged_vars: AHashSet::default(),
             inside_lim: false,
             compact: true,
+            setup_phase: None,
             intern,
             num_noise_sources: 0,
             num_slews: 0,
@@ -134,7 +137,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::BoundStep => INFINITY,
                 PlaceKind::AbsDelayTime(_) => F_ZERO,
                 PlaceKind::AbsDelayMax(_) => F_ZERO,
-                PlaceKind::HiddenStateInit(_) => unreachable!("{kind:?} is not a place"),
+                PlaceKind::GlobalRandomSample { .. } | PlaceKind::HiddenStateInit(_) => {
+                    unreachable!("{kind:?} is not a place")
+                }
             };
             let entry = self.func.func.layout.entry_block().unwrap();
             self.func.def_var_at(place, init, entry);

@@ -29,6 +29,7 @@ impl<'ll> InlineCallbackBuilder<'ll> for VoidAbortCallback {
         &self,
         builder: &Builder<'_, '_, 'll>, // Keep as &Builder (immutable reference)
         state: &Box<[&'ll llvm_sys::LLVMValue]>,
+        _args: &[&'ll llvm_sys::LLVMValue],
     ) -> &'ll llvm_sys::LLVMValue {
         let cx = builder.cx; // cx is immutable and safe to access
         unsafe {
@@ -265,6 +266,14 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 &*simparam
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
+            if let CallBackKind::Random(kind) = call {
+                builder.callbacks[call_id] = Some(crate::random::setup_callback(
+                    &builder,
+                    *kind,
+                    unsafe { &*handle },
+                    ret_flags,
+                ));
+            }
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
                 if self.module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
                     let message = hidden_param_bounds_message(
@@ -312,6 +321,21 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     .map_or(true, |term| !func.dfg.insts[term].is_terminator())
             })
             .unwrap();
+
+        // Save samples in their draw blocks, so skipped defaults leave their slots untouched.
+        for (&output, value) in &intern.outputs {
+            let PlaceKind::GlobalRandomSample { param, expr } = output else { continue };
+            let value = value.unwrap_unchecked();
+            let inst = func.dfg.value_def(value).unwrap_inst();
+            let Some(bb) = func.layout.inst_block(inst) else { continue };
+            builder.select_bb_before_terminator(bb);
+            let slot = model_data.global_sample_loc(cx, param, expr, unsafe { &*model });
+            unsafe {
+                let value = builder.values[value].get(&builder);
+                let slot = &*slot.to_ptr(builder.llbuilder);
+                builder.store(slot, value);
+            }
+        }
 
         // store model parameters to reflect defaulted values
         for (i, param) in model_data.params.keys().enumerate() {
@@ -548,6 +572,15 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        for (dst, (kind, &value)) in intern.params.iter_enumerated() {
+            if let ParamKind::GlobalRandomSample { param, expr } = *kind {
+                if func.dfg.value_dead(value) {
+                    continue;
+                }
+                builder.params[dst] = model_data.global_sample_loc(cx, param, expr, model).into();
+            }
+        }
+
         if let Some(dst) = intern.params.index(&ParamKind::Temperature) {
             builder.params[dst] = BuilderVal::Eager(unsafe { &*temperature })
         }
@@ -603,6 +636,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             let cb = match call {
+                CallBackKind::Random(kind) => {
+                    crate::random::setup_callback(&builder, *kind, unsafe { &*handle }, ret_flags)
+                }
                 CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) => {
                     if module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
                         let message = hidden_param_bounds_message(
@@ -620,8 +656,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                             .into_boxed_slice(),
                             num_state: 0,
                         })
-                    } else if let Some(id) =
-                        inst_data.params.get_index_of(&OsdiInstanceParam::User(*param))
+                    } else if let Some(id) = inst_data
+                        .params
+                        .get_index_of(&OsdiInstanceParam::User(*param))
+                        .or_else(|| {
+                            // Instance-time bounds failures use the model parameter's public ID.
+                            model_data
+                                .params
+                                .get_index_of(param)
+                                .map(|id| id + inst_data.params.len())
+                        })
                     {
                         let err_param = cx.const_unsigned_int(id as u32);
                         CallbackFun::Prebuilt(BuiltCallbackFun {

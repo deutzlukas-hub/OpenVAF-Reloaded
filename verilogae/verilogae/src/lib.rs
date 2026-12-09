@@ -135,11 +135,11 @@ fn build_model(
 
     if full_compile {
         let (func, intern, mut literals, cfg) = build_module_mir(&db, &info);
-        if !intern.absdelay.is_empty() {
+        if !intern.absdelay_equations.is_empty() {
             bail!("absdelay requires transient history; the VerilogAE stateless evaluator does not support it")
         }
         let interned_model = info.intern_model(&db, &mut literals);
-        let param_init = build_param_init_mir(&db, &info, &mut literals);
+        let param_init = build_param_init_mir(&db, &info, &mut literals)?;
 
         let mut cx = back::CodegenCtx {
             model_info: &info,
@@ -176,7 +176,7 @@ fn build_model(
         let mut literals = Rodeo::default();
 
         let interned_model = info.intern_model(&db, &mut literals);
-        let param_init = build_param_init_mir(&db, &info, &mut literals);
+        let param_init = build_param_init_mir(&db, &info, &mut literals)?;
 
         let cx = back::CodegenCtx {
             model_info: &info,

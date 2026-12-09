@@ -378,6 +378,10 @@ bultins! {
         fn RDIST_2_ARG_CONST_SEED_NAME(Param(Integer),Val(Real),Val(Real),Literal(String)) -> Real;
     }
 
+    RDIST_NORMAL = const {
+        fn RDIST_NORMAL_UNSCOPED(Val(Integer),Val(Real),Val(Real)) -> Real;
+        fn RDIST_NORMAL_SCOPED(Val(Integer),Val(Real),Val(Real),Literal(String)) -> Real;
+    }
 
     DIST_1_ARG = const {
         fn DIST_1_ARG_SEED(Var(Integer),Val(Integer)) -> Real;
@@ -541,7 +545,6 @@ copied_builtins! {
 
     RDIST_UNIFORM = RDIST_2_ARG
     RDIST_ERLANG = RDIST_2_ARG
-    RDIST_NORMAL = RDIST_2_ARG
 
     DIST_CHI_SQUARE = DIST_1_ARG
     DIST_EXPONENTIAL = DIST_1_ARG

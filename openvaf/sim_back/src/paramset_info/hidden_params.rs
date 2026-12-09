@@ -25,6 +25,45 @@ pub(crate) fn hidden_param_given(hidden_params: &[HiddenParam]) -> AHashMap<Para
     hidden_params.iter().map(|hidden| (hidden.param, hidden.assignment.is_some())).collect()
 }
 
+/// Include model-side inputs needed to initialize global samples in instance hidden defaults.
+pub(crate) fn model_setup_hidden_params(
+    db: &CompilationDB,
+    hidden_params: &[HiddenParam],
+) -> Vec<(Parameter, Option<ParamsetAssignment>)> {
+    let dependencies: Vec<_> = hidden_params
+        .iter()
+        .map(|hidden| {
+            let body = hidden.assignment.map_or_else(|| hidden.param.init(db), |a| a.value(db));
+            let body = body.borrow();
+            let mut deps = HiddenParamDependencies::default();
+            deps.collect(db, &body, body.get_entry_expr(0), hidden.assignment.is_some());
+            deps
+        })
+        .collect();
+    let mut needed: HashSet<_> = hidden_params
+        .iter()
+        .zip(&dependencies)
+        .filter(|(hidden, deps)| !hidden.is_instance || deps.has_global_random)
+        .map(|(hidden, _)| hidden.param)
+        .collect();
+    loop {
+        let old_len = needed.len();
+        for (hidden, deps) in hidden_params.iter().zip(&dependencies) {
+            if needed.contains(&hidden.param) {
+                needed.extend(deps.params.iter().copied());
+            }
+        }
+        if old_len == needed.len() {
+            break;
+        }
+    }
+    hidden_params
+        .iter()
+        .filter(|hidden| needed.contains(&hidden.param))
+        .map(|hidden| (hidden.param, hidden.assignment))
+        .collect()
+}
+
 pub(super) fn collect(
     db: &CompilationDB,
     base_declarations: Vec<Parameter>,
@@ -77,6 +116,7 @@ struct HiddenParamDependencies {
     params: Vec<Parameter>,
     visited_functions: HashSet<hir::Function>,
     requires_instance_setup: bool,
+    has_global_random: bool,
 }
 
 impl HiddenParamDependencies {
@@ -103,6 +143,12 @@ impl HiddenParamDependencies {
             Expr::Call { fun, args } => {
                 self.requires_instance_setup = true;
                 match fun {
+                    ResolvedFun::BuiltIn(BuiltIn::rdist_normal) => {
+                        self.has_global_random |= args.get(3).is_none_or(|&mode| {
+                            matches!(body.get_expr(mode), Expr::Literal(hir::Literal::String(mode))
+                                if mode.as_ref() == "global")
+                        });
+                    }
                     ResolvedFun::BuiltIn(BuiltIn::param_given) => {
                         // The argument's identity is subject to scope rules,
                         // but the query does not read its initialized value.

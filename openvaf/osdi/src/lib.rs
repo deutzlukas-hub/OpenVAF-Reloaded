@@ -49,6 +49,7 @@ mod eval;
 mod load;
 mod ndatable;
 mod noise;
+mod random;
 mod setup;
 
 const OSDI_VERSION: (u32, u32) = (0, 5);
@@ -143,6 +144,15 @@ pub fn compile<'a>(
     };
 
     let compiled_modules = modules;
+    let uses_random = compiled_modules.iter().fold(false, |uses_random, module| {
+        assert!(
+            !random::uses_callbacks(&module.eval, &module.intern),
+            "random callbacks must not be reachable from eval"
+        );
+        uses_random
+            || random::uses_callbacks(&module.model_param_setup, &module.model_param_intern)
+            || random::uses_callbacks(&module.init.func, &module.init.intern)
+    });
 
     let osdi_modules: Vec<_> = compiled_modules
         .iter()
@@ -337,6 +347,7 @@ pub fn compile<'a>(
         }
 
         cx.export_val("OSDI_DESCRIPTOR_SIZE", cx.ty_int(), cx.const_unsigned_int(descr_size), true);
+        random::export_callbacks(&cx, NonNull::from(target_data).as_ptr(), uses_random);
 
         // Build vector of llvm structures for natures
         let natures: Vec<_> = natures_vec.iter().map(|entry| entry.to_ll_val(&cx, &tys)).collect();

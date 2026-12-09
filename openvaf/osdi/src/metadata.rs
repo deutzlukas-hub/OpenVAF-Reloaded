@@ -42,6 +42,7 @@ use crate::ty_len;
 
 #[allow(unused_parens, dead_code)]
 pub mod osdi_0_5;
+pub mod osdi_random;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 pub struct OsdiLimFunction {

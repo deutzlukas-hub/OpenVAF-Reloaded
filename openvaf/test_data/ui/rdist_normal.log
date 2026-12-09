@@ -1,0 +1,130 @@
+error: invalid $rdist_normal call: only parameter/localparam initializers and paramset assignments are supported
+   --> /rdist_normal.va:21:28
+   |
+21 |     analog initial value = $rdist_normal(seed, 0, 1);
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^ only parameter/localparam initializers and paramset assignments are supported
+
+error: invalid $rdist_normal call: only parameter/localparam initializers and paramset assignments are supported
+   --> /rdist_normal.va:18:17
+   |
+18 |         value = $rdist_normal(seed, 0, 1);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^ only parameter/localparam initializers and paramset assignments are supported
+
+error: invalid $rdist_normal call: only parameter/localparam initializers and paramset assignments are supported
+   --> /rdist_normal.va:19:33
+   |
+19 |         @(initial_step) value = $rdist_normal(seed, 0, 1);
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^ only parameter/localparam initializers and paramset assignments are supported
+
+error: constant expressions must not contain variable references
+  --> /rdist_normal.va:5:45
+  |
+2 |     integer variable_seed;
+  |             ------------- help: 'variable_seed' was declared here
+  .
+5 |     parameter real variable = $rdist_normal(variable_seed, 0, 1);
+  |                                             ^^^^^^^^^^^^^ not allowed here
+
+error: invalid $rdist_normal call: seed must be an integer parameter/localparam reference or signed decimal integer literal
+  --> /rdist_normal.va:6:47
+  |
+6 |     parameter real expression = $rdist_normal(seed + 1, 0, 1);
+  |                                               ^^^^^^^^ seed must be an integer parameter/localparam reference or signed decimal integer literal
+
+error: invalid $rdist_normal call: seed must be an integer parameter/localparam reference or signed decimal integer literal
+  --> /rdist_normal.va:7:54
+  |
+7 |     parameter real negated_reference = $rdist_normal(-seed, 0, 1);
+  |                                                      ^^^^^ seed must be an integer parameter/localparam reference or signed decimal integer literal
+
+error: type mismatch: expected integer value but found real literal
+  --> /rdist_normal.va:8:46
+  |
+8 |     parameter real real_seed = $rdist_normal(1.5, 0, 1);
+  |                                              ^^^ expected integer value
+
+error: invalid $rdist_normal call: instance sampling requires an instance parameter
+   --> /rdist_normal.va:10:62
+   |
+10 |     localparam real scoped_local = $rdist_normal(seed, 0, 1, "instance");
+   |                                                              ^^^^^^^^^^ instance sampling requires an instance parameter
+
+error: type mismatch: expected string literal but found integer literal
+   --> /rdist_normal.va:11:65
+   |
+11 |     parameter real wrong_scope_type = $rdist_normal(seed, 0, 1, 2);
+   |                                                                 ^ expected string literal
+
+error: invalid $rdist_normal call: sampling mode must be the literal "global" or "instance"
+   --> /rdist_normal.va:11:65
+   |
+11 |     parameter real wrong_scope_type = $rdist_normal(seed, 0, 1, 2);
+   |                                                                 ^ sampling mode must be the literal "global" or "instance"
+
+error: invalid argument count: expected at least 3 arguments but found 2
+   --> /rdist_normal.va:12:30
+   |
+12 |     parameter real too_few = $rdist_normal(seed, 0);
+   |                              ^^^^^^^^^^^^^^^^^^^^^^ expected at least 3 arguments
+
+error: invalid argument count: expected at most 4 arguments but found 5
+   --> /rdist_normal.va:13:31
+   |
+13 |     parameter real too_many = $rdist_normal(seed, 0, 1, "global", 2);
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 4 arguments
+
+error: invalid $rdist_normal call: only parameter/localparam initializers and paramset assignments are supported
+   --> /rdist_normal.va:14:39
+   |
+14 |     parameter real bounds = 0 from [0:$rdist_normal(seed, 0, 1)];
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^ only parameter/localparam initializers and paramset assignments are supported
+
+error: definition of 'forward_seed' references parameter 'later' defined afterwards
+   --> /rdist_normal.va:15:49
+   |
+15 |     parameter real forward_seed = $rdist_normal(later, 0, 1);
+   |                    -----------------------------^^^^^-------
+   |                    |                            |
+   |                    |                            illegal reference
+   |                    help: 'forward_seed' is defined here
+16 |     parameter integer later = 1;
+   |                       --------- .. to parameter 'later' defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: invalid $rdist_normal call: sampling mode must be the literal "global" or "instance"
+   --> /rdist_normal.va:33:51
+   |
+33 |     parameter real value = $rdist_normal(1, 0, 1, "local");
+   |                                                   ^^^^^^^ sampling mode must be the literal "global" or "instance"
+
+error: invalid $rdist_normal call: instance sampling requires an instance parameter
+   --> /rdist_normal.va:37:70
+   |
+37 |     (* type="model" *) parameter real value = $rdist_normal(1, 0, 1, "instance");
+   |                                                                      ^^^^^^^^^^ instance sampling requires an instance parameter
+
+error: invalid $rdist_normal call: instance sampling requires an instance parameter
+   --> /rdist_normal.va:38:69
+   |
+38 |     parameter real nested = $rdist_normal(2, $rdist_normal(3, 0, 1, "instance"), 1);
+   |                                                                     ^^^^^^^^^^ instance sampling requires an instance parameter
+
+error: invalid $rdist_normal call: instance sampling requires an instance parameter
+   --> /rdist_normal.va:44:37
+   |
+44 |     .value = $rdist_normal(1, 0, 1, "instance");
+   |                                     ^^^^^^^^^^ instance sampling requires an instance parameter
+
+error: invalid $rdist_normal call: instance sampling requires an instance parameter
+   --> /rdist_normal.va:43:51
+   |
+43 |     parameter real value = $rdist_normal(1, 0, 1, "instance");
+   |                                                   ^^^^^^^^^^ instance sampling requires an instance parameter
+
+error: invalid $rdist_normal call: instance sampling requires an instance parameter
+   --> /rdist_normal.va:55:43
+   |
+55 |     .model_alias = $rdist_normal(1, 0, 1, "instance");
+   |                                           ^^^^^^^^^^ instance sampling requires an instance parameter
+

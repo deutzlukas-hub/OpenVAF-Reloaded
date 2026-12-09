@@ -57,7 +57,7 @@ fn main() {
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "clang".to_string());
 
-    sh.change_dir(osdi_dir);
+    sh.change_dir(&osdi_dir);
     for file in sh.read_dir("header").unwrap() {
         if file.extension().map_or(true, |ext| ext != "h")
             || !file
@@ -69,6 +69,14 @@ fn main() {
         }
 
         let name = file.file_stem().unwrap().to_str().unwrap();
+        // Discover OSDI header osdi_<major>_<minor>. Skip extension headers such as osdi_random.h
+        let Some((major, minor)) = name.strip_prefix("osdi_").and_then(|s| s.split_once('_'))
+        else {
+            continue;
+        };
+        if major.parse::<u32>().is_err() || minor.parse::<u32>().is_err() {
+            continue;
+        }
         let def_name = name.to_uppercase();
         let version_str = name.strip_prefix("osdi_").unwrap();
 
@@ -92,4 +100,5 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed={}", src_file.display());
+    println!("cargo:rerun-if-changed={}", osdi_dir.join("header/osdi_random.h").display());
 }

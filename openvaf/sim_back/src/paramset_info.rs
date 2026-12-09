@@ -16,8 +16,8 @@ use crate::module_info::{ModuleInfo, ParamInfo};
 
 mod hidden_params;
 
-pub(crate) use hidden_params::hidden_param_given;
 pub use hidden_params::HiddenParam;
+pub(crate) use hidden_params::{hidden_param_given, model_setup_hidden_params};
 
 pub fn collect_paramsets(
     db: &CompilationDB,

@@ -1,0 +1,58 @@
+module normal_errors;
+    integer variable_seed;
+    real value;
+    parameter integer seed = 7;
+    parameter real variable = $rdist_normal(variable_seed, 0, 1);
+    parameter real expression = $rdist_normal(seed + 1, 0, 1);
+    parameter real negated_reference = $rdist_normal(-seed, 0, 1);
+    parameter real real_seed = $rdist_normal(1.5, 0, 1);
+    parameter real scoped = $rdist_normal(seed, 0, 1, "global");
+    localparam real scoped_local = $rdist_normal(seed, 0, 1, "instance");
+    parameter real wrong_scope_type = $rdist_normal(seed, 0, 1, 2);
+    parameter real too_few = $rdist_normal(seed, 0);
+    parameter real too_many = $rdist_normal(seed, 0, 1, "global", 2);
+    parameter real bounds = 0 from [0:$rdist_normal(seed, 0, 1)];
+    parameter real forward_seed = $rdist_normal(later, 0, 1);
+    parameter integer later = 1;
+    analog begin
+        value = $rdist_normal(seed, 0, 1);
+        @(initial_step) value = $rdist_normal(seed, 0, 1);
+    end
+    analog initial value = $rdist_normal(seed, 0, 1);
+endmodule
+
+module base;
+    parameter real value = 1;
+endmodule
+paramset ps base;
+    parameter real value = $rdist_normal(1, 0, 1);
+    .value = $rdist_normal(1, 0, 1);
+endparamset
+
+module invalid_mode;
+    parameter real value = $rdist_normal(1, 0, 1, "local");
+endmodule
+
+module model_instance_mode;
+    (* type="model" *) parameter real value = $rdist_normal(1, 0, 1, "instance");
+    parameter real nested = $rdist_normal(2, $rdist_normal(3, 0, 1, "instance"), 1);
+    (* type="instance" *) parameter real allowed = $rdist_normal(1, 0, 1, "instance");
+endmodule
+
+paramset model_instance_paramset base;
+    parameter real value = $rdist_normal(1, 0, 1, "instance");
+    .value = $rdist_normal(1, 0, 1, "instance");
+endparamset
+
+module mode_aliases;
+    parameter real model_value = 1;
+    aliasparam model_alias = model_value;
+    (* type="instance" *) parameter real instance_value = 1;
+    aliasparam instance_alias = instance_value;
+endmodule
+
+paramset alias_modes mode_aliases;
+    .model_alias = $rdist_normal(1, 0, 1, "instance");
+    .instance_alias = $rdist_normal(1, 0, 1, "instance");
+    (* type="instance" *) localparam real allowed = $rdist_normal(1, 0, 1, "instance");
+endparamset

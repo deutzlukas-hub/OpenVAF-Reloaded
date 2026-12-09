@@ -191,6 +191,8 @@ pub struct Builder<'a, 'cx, 'll> {
     pub cx: &'a CodegenCx<'cx, 'll>,
     pub func: &'a Function,
     pub blocks: TiVec<Block, Option<&'ll llvm_sys::LLVMBasicBlock>>,
+    // Inline callbacks may split a MIR block; phi edges and late stores use its exit.
+    pub block_exits: TiVec<Block, Option<&'ll llvm_sys::LLVMBasicBlock>>,
     pub values: TiVec<Value, BuilderVal<'ll>>,
     pub params: TiVec<Param, BuilderVal<'ll>>,
     pub callbacks: TiVec<FuncRef, Option<CallbackFun<'ll>>>,
@@ -266,6 +268,7 @@ impl<'a, 'cx, 'll> Builder<'a, 'cx, 'll> {
             llbuilder: unsafe { &mut *llbuilder },
             cx,
             func: mir_func,
+            block_exits: blocks.iter().map(|b| b.map(|ptr| unsafe { &*ptr })).collect(),
             blocks: blocks.into_iter().map(|b| b.map(|ptr| unsafe { &*ptr })).collect(),
             values: vec![BuilderVal::Undef; mir_func.dfg.num_values()].into(),
             params: Default::default(),
@@ -516,7 +519,7 @@ impl<'ll> Builder<'_, '_, 'll> {
                 .phi_edges(phi)
                 .map(|(bb, val)| {
                     self.select_bb_before_terminator(bb);
-                    (self.blocks[bb].unwrap(), self.values[val].get(self))
+                    (self.block_exits[bb].unwrap(), self.values[val].get(self))
                 })
                 .unzip();
 
@@ -539,13 +542,13 @@ impl<'ll> Builder<'_, '_, 'll> {
         unsafe {
             llvm_sys::core::LLVMPositionBuilderAtEnd(
                 self.llbuilder as *const _ as *mut _,
-                NonNull::from(self.blocks[bb].unwrap()).as_ptr(),
+                NonNull::from(self.block_exits[bb].unwrap()).as_ptr(),
             );
         }
     }
 
     pub fn select_bb_before_terminator(&self, bb: Block) {
-        let bb = self.blocks[bb].unwrap();
+        let bb = self.block_exits[bb].unwrap();
         unsafe {
             let bb_ptr = NonNull::from(bb).as_ptr();
             let inst = llvm_sys::core::LLVMGetLastInstruction(bb_ptr);
@@ -566,6 +569,7 @@ impl<'ll> Builder<'_, '_, 'll> {
                 if fast_math { FastMathMode::Partial } else { FastMathMode::Disabled },
             )
         }
+        self.block_exits[bb] = Some(&*llvm_sys::core::LLVMGetInsertBlock(self.llbuilder));
     }
 
     /// Store value where self.ret_store_ptr points.
@@ -711,7 +715,13 @@ impl<'ll> Builder<'_, '_, 'll> {
                         return;
                     }
                     CallbackFun::Inline { builder, state } => {
-                        builder.build_inline(self, state);
+                        let args: Vec<_> = args.collect();
+                        let res = builder.build_inline(self, state, &args);
+                        match self.func.dfg.inst_results(inst) {
+                            [] => (),
+                            [val] => self.values[*val] = res.into(),
+                            _ => unreachable!("inline callbacks return at most one value"),
+                        }
                         return;
                     }
                 }

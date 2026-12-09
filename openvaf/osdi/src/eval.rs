@@ -35,6 +35,7 @@ impl<'ll> InlineCallbackBuilder<'ll> for AbortCallback {
         &self,
         builder: &mut Builder<'_, '_, 'll>, // The builder is modified, so it should be mutable
         state: &Box<[&'ll llvm_sys::LLVMValue]>,
+        _args: &[&'ll llvm_sys::LLVMValue],
     ) -> &'ll llvm_sys::LLVMValue {
         let cx = builder.cx;
         unsafe {
@@ -175,6 +176,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                                 return cx.const_val(constant).into();
                             }
                             return self.param_loc(param, instance, model).into();
+                        }
+                        ParamKind::GlobalRandomSample { .. } => {
+                            unreachable!("global samples are inputs to instance setup only")
                         }
                         ParamKind::Voltage { hi, lo } => {
                             let hi = get_prev_solve(SimUnknownKind::KirchoffLaw(hi));

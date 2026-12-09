@@ -24,7 +24,7 @@ use crate::ctx::LoweringCtx;
 use crate::fmt::DisplayKind;
 use crate::{
     CallBackKind, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind, ImplicitEquationKind,
-    NoiseTable, ParamKind, PlaceKind, RetFlag,
+    NoiseTable, ParamKind, PlaceKind, RandomKind, RetFlag, SetupPhase,
 };
 
 impl BodyLoweringCtx<'_, '_, '_> {
@@ -264,7 +264,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             (None, None, None)
         };
 
-        BodyLoweringCtx { body: body_ref, path: self.path, ctx: self.ctx }.lower_entry_stmts();
+        BodyLoweringCtx::new(self.ctx, body_ref, self.path).lower_entry_stmts();
 
         if let Some(exit) = exit {
             self.ctx.ensured_sealed();
@@ -963,6 +963,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // crashed the compiler. Actual AC-analysis injection is not implemented yet.
             BuiltIn::ac_stim => F_ZERO,
 
+            BuiltIn::rdist_normal => self.lower_rdist(expr, RandomKind::Normal, args, 3, |ctx| {
+                let mean = ctx.lower_expr(args[1]);
+                // Nested global draws in the deviation still run during model setup.
+                ctx.lower_expr(args[2]);
+                mean
+            }),
+
             _ => unreachable!(),
         }
     }
@@ -1334,7 +1341,42 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
     pub fn lower_body(&mut self, body: Body, i: usize) -> Value {
         let expr = body.borrow().get_entry_expr(i);
-        BodyLoweringCtx { ctx: self.ctx, body: body.borrow(), path: self.path }.lower_expr(expr)
+        BodyLoweringCtx::new(self.ctx, body.borrow(), self.path).lower_expr(expr)
+    }
+
+    fn lower_rdist(
+        &mut self,
+        expr: ExprId,
+        kind: RandomKind,
+        args: &[ExprId],
+        operand_count: usize,
+        lower_nominal: impl FnOnce(&mut Self) -> Value,
+    ) -> Value {
+        let (draw_args, mode) = args.split_at(operand_count);
+        let instance = mode.first().is_some_and(|&arg| {
+            matches!(self.body.get_expr(arg), Expr::Literal(Literal::String(mode))
+                if mode.as_ref() == "instance")
+        });
+        let phase = self.ctx.setup_phase.expect("random call in setup");
+        let param = self.target.expect("random parameter initializer");
+        match (phase, instance) {
+            (SetupPhase::Model, true) => lower_nominal(self),
+            (SetupPhase::Instance, false) => {
+                self.ctx.use_param(ParamKind::GlobalRandomSample { param, expr })
+            }
+            _ => {
+                let mut operands: Vec<_> =
+                    draw_args.iter().map(|&arg| self.lower_expr(arg)).collect();
+                operands.push(if instance { self.ctx.iconst(1) } else { ZERO });
+                let sample = self.ctx.call1(CallBackKind::Random(kind), &operands);
+                if phase == SetupPhase::Model {
+                    // Keep the output anchored to the reached draw, not the initializer's exit.
+                    let output = self.ctx.ins().optbarrier(sample);
+                    self.ctx.def_output(PlaceKind::GlobalRandomSample { param, expr }, output);
+                }
+                sample
+            }
+        }
     }
 }
 

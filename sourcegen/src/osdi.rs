@@ -73,6 +73,34 @@ fn gen_osdi_structs() {
     }
 }
 
+#[test]
+fn gen_osdi_random() {
+    let root = project_root();
+    // This optional extension has no core-version stdlib and must not enter
+    // gen_osdi_structs' version discovery.
+    let header = Header {
+        version_major: 0,
+        version_minor: 0,
+        src: read_to_string(root.join("openvaf/osdi/header/osdi_random.h")).unwrap(),
+    };
+    let res = HeaderParser { header: &header, res: ParseResults::default(), off: 0 }.run();
+    let consts = gen_defines(&res.defines);
+    let tys = gen_llvm_tys(&res.tys);
+    let compiler = add_preamble(
+        "gen_osdi_random",
+        reformat(format!("use mir_llvm::CodegenCx;\n{consts}\n{tys}")),
+    );
+    ensure_file_contents(&root.join("openvaf/osdi/src/metadata/osdi_random.rs"), &compiler);
+    let bindings = res.tys.values().map(|ty| RustStruct(ty, true));
+    let bindings = quote!(#(#bindings)*);
+    let bindings = add_preamble("gen_osdi_random", reformat(format!("{consts}\n{bindings}")));
+    for path in
+        ["openvaf/openvaf/tests/load/osdi_random.rs", "melange/core/src/veriloga/osdi_random.rs"]
+    {
+        ensure_file_contents(&root.join(path), &bindings);
+    }
+}
+
 struct Header {
     version_minor: u32,
     version_major: u32,
@@ -638,7 +666,7 @@ impl ToTokens for OsdiStructInterp<'_, '_> {
     }
 }
 
-struct RustStruct<'a>(&'a OsdiStruct<'a>);
+struct RustStruct<'a>(&'a OsdiStruct<'a>, bool);
 impl ToTokens for RustStruct<'_> {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let OsdiStruct { is_union, ident, ref fields, .. } = *self.0;
@@ -647,7 +675,7 @@ impl ToTokens for RustStruct<'_> {
         let ident = format_ident!("{ident}");
         let kind = if is_union { quote!(union) } else { quote!(struct) };
         let field_names = fields.iter().map(|(name, _)| format_ident!("{name}"));
-        let field_tys = fields.iter().map(|(_, ty)| RustTy(ty));
+        let field_tys = fields.iter().map(|(_, ty)| RustTy(ty, self.1));
         quote! {
             #[repr(C)]
             #private
@@ -657,6 +685,11 @@ impl ToTokens for RustStruct<'_> {
         }
         .to_tokens(tokens);
 
+        // Extension entries are nullable C function pointers. Do not generate
+        // unchecked call wrappers like the legacy core descriptor bindings.
+        if self.1 {
+            return;
+        }
         let funcs: Vec<_> = fields
             .iter()
             .filter_map(|(name, ty)| {
@@ -726,7 +759,7 @@ impl ToTokens for RustReturnTy<'_> {
         }
     }
 }
-struct RustTy<'a>(&'a Ty<'a>);
+struct RustTy<'a>(&'a Ty<'a>, bool);
 
 impl ToTokens for RustTy<'_> {
     fn to_tokens(&self, tokens: &mut TokenStream) {
@@ -735,8 +768,12 @@ impl ToTokens for RustTy<'_> {
         match func_args {
             Some(args) => {
                 let base = RustReturnTy(base);
-                let arg_tys = args.iter().map(|(_, ty)| RustTy(ty));
-                quote!(fn(#(#arg_tys),*) #base).to_tokens(tokens)
+                let arg_tys = args.iter().map(|(_, ty)| RustTy(ty, self.1));
+                if self.1 {
+                    quote!(Option<unsafe extern "C" fn(#(#arg_tys),*) #base>).to_tokens(tokens)
+                } else {
+                    quote!(fn(#(#arg_tys),*) #base).to_tokens(tokens)
+                }
             }
             None => base.to_tokens(tokens),
         }
@@ -754,7 +791,7 @@ impl ToTokens for RustFunc<'_> {
         let RustFunc { name, ret_ty, args } = self;
         let name = format_ident!("{name}");
         let arg_names = args.iter().map(|(name, _)| format_ident!("{name}"));
-        let arg_tys = args.iter().map(|(_, ty)| RustTy(ty));
+        let arg_tys = args.iter().map(|(_, ty)| RustTy(ty, false));
         let arg_name_refs = args.iter().map(|(name, _)| format_ident!("{name}"));
         quote! {
             pub fn #name(&self, #(#arg_names: #arg_tys),*) #ret_ty{
@@ -766,11 +803,16 @@ impl ToTokens for RustFunc<'_> {
 }
 
 fn gen_bindings<'a>(tys: &IndexMap<&'a str, OsdiStruct<'a>, RandomState>) -> String {
-    let tys = tys.iter().map(|(_, ty)| RustStruct(ty));
+    let tys = tys.iter().map(|(_, ty)| RustStruct(ty, false));
     quote!(#(#tys)*).to_string()
 }
 
 fn gen_llvm_tys<'a>(tys: &IndexMap<&'a str, OsdiStruct<'a>, RandomState>) -> String {
+    let has_union = tys.values().any(|ty| ty.is_union);
+    let target_data_arg = if has_union { quote!(target_data) } else { quote!(_target_data) };
+    let target_data_init = has_union.then(|| quote!(target_data,));
+    let target_data_field =
+        has_union.then(|| quote!(target_data: llvm_sys::target::LLVMTargetDataRef,));
     let fields = tys.values().map(|it| Ident::new(&it.llvm_ty_ident, Span::call_site()));
     let fields2 = fields.clone();
     let fields3 = fields.clone();
@@ -786,10 +828,10 @@ fn gen_llvm_tys<'a>(tys: &IndexMap<&'a str, OsdiStruct<'a>, RandomState>) -> Str
         }
 
         impl<'ll> OsdiTys<'ll>{
-            pub fn new(ctx: &CodegenCx<'_, 'll>, target_data: llvm_sys::target::LLVMTargetDataRef) -> Self{
+            pub fn new(ctx: &CodegenCx<'_, 'll>, #target_data_arg: llvm_sys::target::LLVMTargetDataRef) -> Self{
                 let mut builder = OsdiTyBuilder{
                     ctx,
-                    target_data,
+                    #target_data_init
                     #(#fields4: None),*
                 };
                 #(builder.#fields5();)*
@@ -801,7 +843,7 @@ fn gen_llvm_tys<'a>(tys: &IndexMap<&'a str, OsdiStruct<'a>, RandomState>) -> Str
 
         struct OsdiTyBuilder<'a, 'b, 'll>{
             ctx: &'a CodegenCx<'b, 'll>,
-            target_data:  llvm_sys::target::LLVMTargetDataRef,
+            #target_data_field
             #(#fields2 : Option<&'ll llvm_sys::LLVMType>),*
         }
 

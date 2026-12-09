@@ -73,6 +73,11 @@ fn compile_and_load(root_file: &Utf8Path) -> &'static OsdiDescriptor {
 
 /// `compact` disables full Verilog-A (`-s`)
 fn compile_and_load_modules(root_file: &Utf8Path, compact: bool) -> &'static [OsdiDescriptor] {
+    let lib_file = compile_modules(root_file, compact);
+    unsafe { load_osdi_lib(&lib_file).unwrap() }
+}
+
+fn compile_modules(root_file: &Utf8Path, compact: bool) -> Utf8PathBuf {
     let openvaf_opts = openvaf::Opts {
         defines: Vec::new(),
         codegen_opts: Vec::new(),
@@ -102,7 +107,7 @@ fn compile_and_load_modules(root_file: &Utf8Path, compact: bool) -> &'static [Os
             panic!("openvaf: compilation of {root_file} failed");
         }
     };
-    unsafe { load_osdi_lib(&lib_file).unwrap() }
+    lib_file
 }
 
 fn paramset_overloads_compile_independently() -> Result<()> {
@@ -1048,6 +1053,392 @@ fn test_adc() -> Result<()> {
     Ok(())
 }
 
+fn random_loader_contract() -> Result<()> {
+    use load::osdi_random::OsdiRandomTable;
+    use std::process::Command;
+
+    unsafe extern "C" fn normal(seed: i32, mean: f64, deviation: f64, mode: u32) -> f64 {
+        seed as f64 + mean + deviation + mode as f64
+    }
+    let dir = std::env::temp_dir().join(format!("openvaf-random-loader-{}", stdx::unique_suffix()));
+    std::fs::create_dir(&dir)?;
+    let header_dir = project_root().join("openvaf/osdi/header");
+    let size = std::mem::size_of::<OsdiRandomTable>();
+    for (index, (present, size, missing_metadata, valid)) in [
+        (false, 0, false, true),
+        (true, size, false, true),
+        (true, size + 8, false, true),
+        (true, size - 1, false, false),
+        (true, size, true, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = dir.join(format!("library{index}.c"));
+        let library = dir.join(format!("library{index}.so"));
+        std::fs::write(
+            &source,
+            format!(
+                r#"
+#include "osdi_0_5.h"
+#include "osdi_random.h"
+#include "stdlib.c"
+osdi_log_ptr osdi_log = 0;
+const uint32_t OSDI_VERSION_MAJOR = 0, OSDI_VERSION_MINOR = 5, OSDI_NUM_DESCRIPTORS = 0;
+OsdiDescriptor OSDI_DESCRIPTORS[1];
+#if {present}
+#if !{missing_metadata}
+const uint32_t OSDI_RANDOM_TABLE_SIZE = {size};
+#endif
+OsdiRandomTable OSDI_RANDOM_TABLE;
+double probe(void) {{
+    double value = -123.5;
+    if (rdist_normal(&OSDI_RANDOM_TABLE, -7, 1.25, 2.5, OSDI_RANDOM_MODE_INSTANCE, &value)) return 100;
+    return value;
+}}
+static int calls;
+static double one(int32_t seed, double a, uint32_t mode) {{ calls++; return a; }}
+static double two(int32_t seed, double a, double b, uint32_t mode) {{ calls++; return a + b; }}
+int probe_arguments(void) {{
+    OsdiRandomTable table = {{ .exponential = one, .poisson = one, .chi_square = one,
+        .student_t = one, .uniform = two, .erlang = two }};
+    double value = -123.5;
+    if (!rdist_normal(NULL, 0, 0, 1, 0, &value) || !rdist_normal(&table, 0, 0, 1, 0, &value)) return 0;
+    if (!rdist_uniform(&table, 0, 2, 2, 0, &value) || !rdist_uniform(&table, 0, 2, 1, 0, &value)
+        || !rdist_exponential(&table, 0, 0, 0, &value) || !rdist_poisson(&table, 0, -1, 0, &value)
+        || !rdist_chi_square(&table, 0, -1, 0, &value) || !rdist_t(&table, 0, 0, 0, &value)
+        || !rdist_erlang(&table, 0, 0, 1, 0, &value) || !rdist_erlang(&table, 0, 1, 0, 0, &value)) return 0;
+    if (calls || value != -123.5) return 0;
+    return !rdist_uniform(&table, 0, -1, 0, 0, &value) && !rdist_exponential(&table, 0, 1, 0, &value)
+        && !rdist_poisson(&table, 0, 1, 0, &value) && !rdist_chi_square(&table, 0, 1, 0, &value)
+        && !rdist_t(&table, 0, 1, 0, &value) && !rdist_erlang(&table, 0, 1, 2, 0, &value)
+        && value == 3 && calls == 6;
+}}
+#endif
+"#,
+                present = u8::from(present),
+                missing_metadata = u8::from(missing_metadata)
+            ),
+        )?;
+        let output = Command::new("cc")
+            .args(["-shared", "-fPIC", "-std=c11"])
+            .arg("-I")
+            .arg(&header_dir)
+            .arg("-I")
+            .arg(header_dir.parent().unwrap())
+            .arg(&source)
+            .arg("-lm")
+            .arg("-o")
+            .arg(&library)
+            .output()?;
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let result = unsafe {
+            load::load_osdi_lib_with_random(Utf8Path::from_path(&library).unwrap(), |table| {
+                assert!(table.normal.is_none());
+                table.normal = Some(normal);
+            })
+        };
+        assert_eq!(result.is_ok(), valid, "loader case {index}: {result:?}");
+        if valid && present {
+            let lib = unsafe { libloading::Library::new(&library)? };
+            let probe = unsafe { lib.get::<unsafe extern "C" fn() -> f64>(b"probe\0")? };
+            assert_eq!(unsafe { probe() }, -2.25);
+            let arguments =
+                unsafe { lib.get::<unsafe extern "C" fn() -> i32>(b"probe_arguments\0")? };
+            assert_eq!(unsafe { arguments() }, 1);
+        }
+    }
+    // Inputs are unique to this test and loaded images are retained by the mock loader.
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+fn normal_initializers() -> Result<()> {
+    use load::osdi_random::OSDI_RANDOM_MODE_GLOBAL;
+    assert_eq!(OSDI_RANDOM_MODE_GLOBAL, 0);
+    assert_eq!(load::osdi_random::OSDI_RANDOM_MODE_INSTANCE, 1);
+    thread_local! {
+        static CALLS: std::cell::RefCell<Vec<(i32, f64, f64, u32)>> = const {
+            std::cell::RefCell::new(Vec::new())
+        };
+    }
+    unsafe extern "C" fn normal(seed: i32, mean: f64, deviation: f64, mode: u32) -> f64 {
+        assert_eq!(mode, OSDI_RANDOM_MODE_GLOBAL);
+        CALLS.with(|calls| calls.borrow_mut().push((seed, mean, deviation, mode)));
+        mean + 0.25
+    }
+    for kind in ["model", "instance"] {
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf-normal-{}", stdx::unique_suffix()));
+        std::fs::create_dir_all(&dir)?;
+        let input = dir.join("normal.va");
+        std::fs::write(
+            &input,
+            format!(
+                r#"
+            module normal;
+                (* type="{kind}" *) parameter integer seed = -7;
+                (* type="{kind}" *) parameter real a = $rdist_normal(seed, 1, 2.5);
+                (* type="{kind}" *) parameter real b = $rdist_normal(-8, a, 0);
+                (* type="{kind}" *) localparam real c = $rdist_normal(+9, b, -1);
+                localparam integer local_seed = 10;
+                (* type="{kind}" *) parameter real d = $rdist_normal(local_seed, c, 1);
+                (* type="{kind}" *) parameter real result = d * 2;
+            endmodule
+        "#
+            ),
+        )?;
+        let library = compile_modules(&input, true);
+        let devices = unsafe {
+            let lib = libloading::Library::new(library.as_str())?;
+            assert!(lib.get::<*const u32>(b"OSDI_RANDOM_REQUIRED\0").is_err());
+            assert!(lib.get::<*const u32>(b"OSDI_RANDOM_ABI_VERSION\0").is_err());
+            load::load_osdi_lib_with_random(&library, |table| {
+                assert!(
+                    table.uniform.is_none() && table.normal.is_none() && table.erlang.is_none()
+                );
+                assert!(table.exponential.is_none() && table.poisson.is_none());
+                assert!(table.chi_square.is_none() && table.student_t.is_none());
+                table.normal = Some(normal);
+            })?
+        };
+        let desc = &devices[0];
+        let id = |name: &str| {
+            desc.params()
+                .iter()
+                .position(|param| unsafe { load::osdi_str(*param.name) } == name)
+                .unwrap() as u32
+        };
+        let model = desc.new_model();
+        let mut instance = model.new_instance();
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        model.process_params()?;
+        CALLS.with(|calls| assert_eq!(calls.borrow().len(), 4));
+        instance.process_params(&model, desc.num_terminals, 300.0)?;
+        CALLS.with(|calls| {
+            assert_eq!(
+                &*calls.borrow(),
+                &[(-7, 1.0, 2.5, 0), (-8, 1.25, 0.0, 0), (9, 1.5, -1.0, 0), (10, 1.75, 1.0, 0),]
+            )
+        });
+        let flags = if kind == "instance" { load::ACCESS_FLAG_INSTANCE } else { 0 };
+        let result = desc.access(instance.data, model.data, id("result"), flags) as *const f64;
+        assert!(!result.is_null());
+        assert_eq!(unsafe { *result }, 4.0);
+    }
+    Ok(())
+}
+
+fn normal_initializer_guards() -> Result<()> {
+    thread_local! {
+        static CALLS: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    unsafe extern "C" fn normal(seed: i32, mean: f64, _: f64, mode: u32) -> f64 {
+        let count = CALLS.with(|calls| {
+            let mut calls = calls.borrow_mut();
+            calls.push(seed);
+            calls.len()
+        });
+        assert_eq!(mode, load::osdi_random::OSDI_RANDOM_MODE_GLOBAL);
+        mean + count as f64 * 0.25
+    }
+    for compact in [false, true] {
+        for kind in ["model", "instance"] {
+            let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf-normal-guards-{}", stdx::unique_suffix()));
+            std::fs::create_dir_all(&dir)?;
+            let input = dir.join("guards.va");
+            std::fs::write(
+                &input,
+                format!(
+                    r#"
+                `include "disciplines.vams"
+                module guards(inout p, inout n);
+                    electrical p, n;
+                    (* type="{kind}" *) parameter integer choose = 1;
+                    (* type="{kind}" *) parameter real provided = $rdist_normal(1, 10, 1);
+                    (* type="{kind}" *) parameter real selected = choose
+                        ? $rdist_normal(2, provided, 1) : $rdist_normal(3, provided, 1);
+                    (* type="{kind}" *) parameter real both = choose && $rdist_normal(4, 0, 1);
+                    (* type="{kind}" *) parameter real either = choose || $rdist_normal(5, 0, 1);
+                    (* type="{kind}" *) parameter real pair =
+                        $rdist_normal(6, 0, 1) + $rdist_normal(6, 0, 1);
+                    (* type="{kind}" *) localparam real unused = $rdist_normal(7, 0, 1);
+                    (* type="{kind}" *) parameter real result = selected + both + either + pair;
+                    analog I(p,n) <+ V(p,n) * result;
+                endmodule
+            "#
+                ),
+            )?;
+            let library = compile_modules(&input, compact);
+            let devices = unsafe {
+                load::load_osdi_lib_with_random(&library, |table| table.normal = Some(normal))?
+            };
+            let desc = &devices[0];
+            let id = |name: &str| {
+                desc.params()
+                    .iter()
+                    .position(|param| unsafe { load::osdi_str(*param.name) } == name)
+                    .unwrap() as u32
+            };
+            for choose in [0, 1] {
+                for given in ["default", "model", "instance"] {
+                    if kind == "model" && given == "instance" {
+                        continue;
+                    }
+                    let model = desc.new_model();
+                    let mut instance = model.new_instance();
+                    let flags = if kind == "instance" { load::ACCESS_FLAG_INSTANCE } else { 0 };
+                    let choose_ptr =
+                        desc.access(instance.data, model.data, id("choose"), load::ACCESS_FLAG_SET)
+                            as *mut i32;
+                    unsafe { *choose_ptr = choose };
+                    if kind == "instance" {
+                        let ptr = desc.access(
+                            instance.data,
+                            model.data,
+                            id("choose"),
+                            load::ACCESS_FLAG_INSTANCE | load::ACCESS_FLAG_SET,
+                        ) as *mut i32;
+                        unsafe { *ptr = choose };
+                    }
+                    if given != "default" {
+                        let flags =
+                            if given == "instance" { load::ACCESS_FLAG_INSTANCE } else { 0 };
+                        let ptr = desc.access(
+                            instance.data,
+                            model.data,
+                            id("provided"),
+                            flags | load::ACCESS_FLAG_SET,
+                        ) as *mut f64;
+                        unsafe { *ptr = 20.0 };
+                    }
+                    let selected_seed = if choose == 0 { 3 } else { 2 };
+                    let boolean_seed = if choose == 0 { 5 } else { 4 };
+                    let mut expected = vec![selected_seed, boolean_seed, 6, 6, 7];
+                    if given != "model" {
+                        expected.insert(0, 1);
+                    }
+                    for _ in 0..2 {
+                        CALLS.with(|calls| calls.borrow_mut().clear());
+                        model.process_params()?;
+                        if kind == "instance" {
+                            instance.process_params(&model, desc.num_terminals, 300.0)?;
+                        }
+                        CALLS.with(|calls| assert_eq!(&*calls.borrow(), &expected));
+                        let expected_value =
+                            if given == "model" { 23.0 } else { 14.0 } + f64::from(choose);
+                        let ptr = desc.access(instance.data, model.data, id("result"), flags)
+                            as *const f64;
+                        assert_eq!(unsafe { *ptr }, expected_value);
+                        let mut sim =
+                            instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                        sim.set_voltage("p", 1.0);
+                        sim.set_voltage("n", 0.0);
+                        // mock_simulation runs setup; only the owning setup may draw again.
+                        let count = CALLS.with(|calls| calls.borrow().len());
+                        let runtime_value = unsafe { *ptr };
+                        instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+                        instance.load_dae(&model, &mut sim);
+                        CALLS.with(|calls| assert_eq!(calls.borrow().len(), count));
+                        assert_eq!(sim.read_residual("p").0, runtime_value);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn instance_dependent_model_bounds() -> Result<()> {
+    for compact in [false, true] {
+        for assignment in [None, Some(".r = value;"), Some(".r = 5;")] {
+            let source = match assignment {
+                None => r#"
+                    module base;
+                        (* type="instance" *) parameter real limit = 10;
+                        parameter real r = 5 from [0:limit] exclude limit - 1;
+                    endmodule
+                "#
+                .to_owned(),
+                Some(assignment) => format!(
+                    r#"
+                    module base;
+                        parameter real limit = 10;
+                        parameter real r = 5 from [0:limit] exclude limit - 1;
+                    endmodule
+                    paramset ps base;
+                        parameter real value = 5;
+                        (* type="instance" *) parameter real pi = 10;
+                        .limit = pi;
+                        {assignment}
+                    endparamset
+                    "#
+                ),
+            };
+            let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf-bounds-{}", stdx::unique_suffix()));
+            std::fs::create_dir_all(&dir)?;
+            let input = dir.join("bounds.va");
+            std::fs::write(&input, source)?;
+            let devices = compile_and_load_modules(&input, compact);
+            assert_eq!(devices.len(), 1);
+            let desc = &devices[0];
+            let id = |name: &str| {
+                desc.params()
+                    .iter()
+                    .position(|param| unsafe { load::osdi_str(*param.name) == name })
+                    .unwrap() as u32
+            };
+            let model = desc.new_model();
+            let value = if assignment == Some(".r = 5;") { 5.0 } else { 7.0 };
+            if assignment.is_none() {
+                model.set_real_param(id("r"), value);
+            } else {
+                model.set_real_param(id("value"), value);
+            }
+            model.process_params()?;
+            let snapshot = unsafe {
+                std::slice::from_raw_parts(model.data as *const u8, desc.model_size as usize)
+                    .to_vec()
+            };
+            let mut instances = [model.new_instance(), model.new_instance()];
+            for (index, limit, invalid) in [
+                (0, 10.0, false),
+                (1, 4.0, true),
+                (0, 10.0, false),
+                (1, value + 1.0, true),
+                (1, 10.0, false),
+            ] {
+                let instance = &mut instances[index];
+                let ptr = desc.access(
+                    instance.data,
+                    model.data,
+                    id(if assignment.is_none() { "limit" } else { "pi" }),
+                    load::ACCESS_FLAG_SET | load::ACCESS_FLAG_INSTANCE,
+                ) as *mut f64;
+                assert!(!ptr.is_null());
+                unsafe { *ptr = limit };
+                let result = instance.process_params(&model, desc.num_terminals, 300.0);
+                assert_eq!(result.is_err(), invalid, "assignment={assignment:?}, limit={limit}");
+                if invalid && assignment.is_none() {
+                    assert!(result.unwrap_err().to_string().contains("parameter 'r'"));
+                }
+                assert_eq!(
+                    unsafe {
+                        std::slice::from_raw_parts(
+                            model.data as *const u8,
+                            desc.model_size as usize,
+                        )
+                    },
+                    snapshot
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 harness! {
     // TODO: run this in CI, somehow this test is flakey tough regarding the linker invocation (and really slow)
     Test::from_dir("integration", &integration_test, &ignore_dev_tests, &project_root().join("integration_tests")),
@@ -1059,6 +1450,14 @@ harness! {
     Test::from_dir_filtered("vacask_spice_sn", &vacask_spice_sn_test, &is_va_file, &ignore_dev_tests, &vacask_devices().join("spice/sn")),
     [
         Test::new("arrays", &test_arrays),
+        Test::new("random_loader_contract", &random_loader_contract),
+        Test::new("normal_initializers", &normal_initializers),
+        Test::new("normal_setup_modes", &normal_setup_modes),
+        Test::new("normal_nominal_without_callback", &normal_nominal_without_callback),
+        Test::new("normal_paramset_setup", &normal_paramset_setup),
+        Test::new("normal_initializer_guards", &normal_initializer_guards),
+        Test::new("missing_random_callback", &missing_random_callback),
+        Test::new("instance_dependent_model_bounds", &instance_dependent_model_bounds),
         Test::new("cross_latch", &test_cross_latch),
         Test::new("laplace_nd_int", &test_laplace_nd_int),
         Test::new("vector_ports", &test_vector_ports),
@@ -1092,4 +1491,310 @@ harness! {
         // the null argument `laplace_zp(x, , p)` is a syntax error (E453)
         // Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros)
     ]
+}
+
+fn missing_random_callback() -> Result<()> {
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+        .join(format!("openvaf-missing-random-{}", stdx::unique_suffix()));
+    std::fs::create_dir(&dir)?;
+    let input = dir.join("missing.va");
+    std::fs::write(
+        &input,
+        r#"module missing;
+        (* type="model" *) parameter real sample = $rdist_normal(1, 0, 1);
+    endmodule"#,
+    )?;
+    let library = compile_modules(&input, true);
+    let desc = &unsafe { load::load_osdi_lib(&library)? }[0];
+    let sample_id = desc
+        .params()
+        .iter()
+        .position(|param| unsafe { load::osdi_str(*param.name) } == "sample")
+        .unwrap() as u32;
+    for override_sample in [true, false] {
+        let model = desc.new_model();
+        if override_sample {
+            let instance = model.new_instance();
+            let sample = desc.access(instance.data, model.data, sample_id, load::ACCESS_FLAG_SET);
+            unsafe { *sample.cast::<f64>() = 2.0 };
+            model.process_params()?;
+        } else {
+            assert!(model.process_params().is_err());
+        }
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+fn normal_setup_modes() -> Result<()> {
+    thread_local! {
+        static CALLS: std::cell::RefCell<Vec<(i32, f64, u32)>> = const {
+            std::cell::RefCell::new(Vec::new())
+        };
+    }
+    unsafe extern "C" fn normal(seed: i32, mean: f64, _: f64, mode: u32) -> f64 {
+        CALLS.with(|calls| calls.borrow_mut().push((seed, mean, mode)));
+        mean + f64::from(seed)
+    }
+    for compact in [false, true] {
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf-normal-modes-{}", stdx::unique_suffix()));
+        std::fs::create_dir(&dir)?;
+        let input = dir.join("modes.va");
+        std::fs::write(
+            &input,
+            r#"module modes;
+            (* type="instance" *) parameter real p = 3;
+            (* type="instance" *) parameter real g =
+                $rdist_normal(1, p, 1, "global") + p;
+            (* type="instance" *) parameter real a = $rdist_normal(2, p, 1, "instance");
+            parameter real b = 2*a;
+            (* type="instance" *) parameter real c = 2*a;
+            (* type="instance" *) parameter real pair =
+                $rdist_normal(3, 0, 1) + $rdist_normal(3, 0, 1);
+            (* type="instance" *) parameter real nested =
+                $rdist_normal(5, 0, $rdist_normal(6, 0, 1), "instance");
+            (* type="instance" *) parameter real skipped =
+                0 ? $rdist_normal(7, 0, 1) : 9;
+        endmodule"#,
+        )?;
+        let library = compile_modules(&input, compact);
+        let devices = unsafe {
+            load::load_osdi_lib_with_random(&library, |table| table.normal = Some(normal))?
+        };
+        let desc = &devices[0];
+        let id = |name: &str| {
+            desc.params()
+                .iter()
+                .position(|param| unsafe { load::osdi_str(*param.name) } == name)
+                .unwrap() as u32
+        };
+        let model = desc.new_model();
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        model.process_params()?;
+        CALLS.with(|calls| {
+            assert_eq!(&*calls.borrow(), &[(1, 3.0, 0), (3, 0.0, 0), (3, 0.0, 0), (6, 0.0, 0)])
+        });
+        for p in [10.0, 20.0] {
+            let mut instance = model.new_instance();
+            unsafe {
+                *desc
+                    .access(
+                        instance.data,
+                        model.data,
+                        id("p"),
+                        load::ACCESS_FLAG_INSTANCE | load::ACCESS_FLAG_SET,
+                    )
+                    .cast::<f64>() = p;
+            }
+            CALLS.with(|calls| calls.borrow_mut().clear());
+            instance.process_params(&model, desc.num_terminals, 300.0)?;
+            CALLS.with(|calls| assert_eq!(&*calls.borrow(), &[(2, p, 1), (5, 0.0, 1)]));
+            for (name, flags, expected) in [
+                ("g", load::ACCESS_FLAG_INSTANCE, 4.0 + p),
+                ("a", load::ACCESS_FLAG_INSTANCE, p + 2.0),
+                ("b", 0, 6.0),
+                ("c", load::ACCESS_FLAG_INSTANCE, 2.0 * (p + 2.0)),
+                ("pair", load::ACCESS_FLAG_INSTANCE, 6.0),
+                ("nested", load::ACCESS_FLAG_INSTANCE, 5.0),
+                ("skipped", load::ACCESS_FLAG_INSTANCE, 9.0),
+            ] {
+                assert_eq!(
+                    unsafe {
+                        *desc.access(instance.data, model.data, id(name), flags).cast::<f64>()
+                    },
+                    expected,
+                    "{name}"
+                );
+            }
+        }
+        let model = desc.new_model();
+        let mut instance = model.new_instance();
+        for (name, value) in [("a", 8.0), ("g", 30.0)] {
+            unsafe {
+                *desc
+                    .access(instance.data, model.data, id(name), load::ACCESS_FLAG_SET)
+                    .cast::<f64>() = value;
+            }
+        }
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        model.process_params()?;
+        CALLS.with(|calls| assert_eq!(&*calls.borrow(), &[(3, 0.0, 0), (3, 0.0, 0), (6, 0.0, 0)]));
+        for (name, value) in [("a", 9.0), ("g", 40.0)] {
+            unsafe {
+                *desc
+                    .access(
+                        instance.data,
+                        model.data,
+                        id(name),
+                        load::ACCESS_FLAG_INSTANCE | load::ACCESS_FLAG_SET,
+                    )
+                    .cast::<f64>() = value;
+            }
+        }
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        instance.process_params(&model, desc.num_terminals, 300.0)?;
+        CALLS.with(|calls| assert_eq!(&*calls.borrow(), &[(5, 0.0, 1)]));
+        for (name, flags, expected) in [
+            ("g", load::ACCESS_FLAG_INSTANCE, 40.0),
+            ("a", load::ACCESS_FLAG_INSTANCE, 9.0),
+            ("b", 0, 16.0),
+            ("c", load::ACCESS_FLAG_INSTANCE, 18.0),
+        ] {
+            assert_eq!(
+                unsafe { *desc.access(instance.data, model.data, id(name), flags).cast::<f64>() },
+                expected,
+                "{name}"
+            );
+        }
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(())
+}
+
+fn normal_nominal_without_callback() -> Result<()> {
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+        .join(format!("openvaf-normal-nominal-{}", stdx::unique_suffix()));
+    std::fs::create_dir(&dir)?;
+    let input = dir.join("nominal.va");
+    std::fs::write(
+        &input,
+        r#"module nominal;
+        (* type="instance" *) parameter real a = $rdist_normal(1, 3, 1, "instance");
+        parameter real b = 2*a;
+    endmodule"#,
+    )?;
+    let library = compile_modules(&input, true);
+    let devices = unsafe { load::load_osdi_lib(&library)? };
+    let desc = &devices[0];
+    let id = |name: &str| {
+        desc.params()
+            .iter()
+            .position(|param| unsafe { load::osdi_str(*param.name) } == name)
+            .unwrap() as u32
+    };
+    for given in ["none", "model", "instance"] {
+        let model = desc.new_model();
+        let mut instance = model.new_instance();
+        if given == "model" {
+            unsafe {
+                *desc
+                    .access(instance.data, model.data, id("a"), load::ACCESS_FLAG_SET)
+                    .cast::<f64>() = 8.0;
+            }
+        }
+        model.process_params()?;
+        assert_eq!(
+            unsafe { *desc.access(instance.data, model.data, id("b"), 0).cast::<f64>() },
+            if given == "model" { 16.0 } else { 6.0 }
+        );
+        if given == "instance" {
+            unsafe {
+                *desc
+                    .access(
+                        instance.data,
+                        model.data,
+                        id("a"),
+                        load::ACCESS_FLAG_INSTANCE | load::ACCESS_FLAG_SET,
+                    )
+                    .cast::<f64>() = 9.0;
+            }
+        }
+        let result = instance.process_params(&model, desc.num_terminals, 300.0);
+        assert_eq!(result.is_err(), given == "none");
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+fn normal_paramset_setup() -> Result<()> {
+    thread_local! {
+        static CALLS: std::cell::RefCell<Vec<(i32, f64, u32)>> = const {
+            std::cell::RefCell::new(Vec::new())
+        };
+    }
+    unsafe extern "C" fn normal(seed: i32, mean: f64, _: f64, mode: u32) -> f64 {
+        CALLS.with(|calls| calls.borrow_mut().push((seed, mean, mode)));
+        mean + f64::from(seed)
+    }
+    for compact in [false, true] {
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf-normal-paramset-{}", stdx::unique_suffix()));
+        std::fs::create_dir(&dir)?;
+        let input = dir.join("paramset.va");
+        std::fs::write(
+            &input,
+            r#"
+            `include "disciplines.vams"
+            module base(inout p, inout n);
+                electrical p, n;
+                parameter real x = 1;
+                parameter real z = x + $rdist_normal(4, x, 1, "global");
+                analog I(p,n) <+ V(p,n)*z;
+            endmodule
+            paramset ps base;
+                (* type="instance" *) parameter real offset = 3;
+                (* type="instance" *) parameter real a = $rdist_normal(1, offset, 1);
+                (* type="instance" *) parameter real b = $rdist_normal(2, offset, 1, "instance");
+                .x = a + b + $rdist_normal(3, offset, 1, "global");
+            endparamset
+            paramset ps base;
+                parameter real offset = 5;
+                .x = $rdist_normal(6, offset, 1, "global");
+            endparamset"#,
+        )?;
+        let library = compile_modules(&input, compact);
+        let devices = unsafe {
+            load::load_osdi_lib_with_random(&library, |table| table.normal = Some(normal))?
+        };
+        assert_eq!(devices.len(), 2);
+        assert!(devices.iter().all(|device| unsafe { load::osdi_str(device.name) } == "ps"));
+        let desc = &devices[0];
+        let offset = desc
+            .params()
+            .iter()
+            .position(|param| unsafe { load::osdi_str(*param.name) } == "offset")
+            .unwrap() as u32;
+        let model = desc.new_model();
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        model.process_params()?;
+        CALLS.with(|calls| assert_eq!(&*calls.borrow(), &[(1, 3.0, 0), (3, 3.0, 0), (4, 13.0, 0)]));
+        for offset_value in [10.0, 20.0] {
+            let mut instance = model.new_instance();
+            unsafe {
+                *desc
+                    .access(
+                        instance.data,
+                        model.data,
+                        offset,
+                        load::ACCESS_FLAG_INSTANCE | load::ACCESS_FLAG_SET,
+                    )
+                    .cast::<f64>() = offset_value;
+            }
+            CALLS.with(|calls| calls.borrow_mut().clear());
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            CALLS.with(|calls| assert_eq!(&*calls.borrow(), &[(2, offset_value, 1)]));
+            sim.set_voltage("p", 1.0);
+            sim.set_voltage("n", 0.0);
+            instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+            instance.load_dae(&model, &mut sim);
+            assert_eq!(sim.read_residual("p").0, offset_value + 29.0);
+        }
+
+        let desc = &devices[1];
+        let model = desc.new_model();
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        model.process_params()?;
+        CALLS.with(|calls| assert_eq!(&*calls.borrow(), &[(6, 5.0, 0), (4, 11.0, 0)]));
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        CALLS.with(|calls| assert_eq!(calls.borrow().len(), 2));
+        sim.set_voltage("p", 1.0);
+        sim.set_voltage("n", 0.0);
+        instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+        instance.load_dae(&model, &mut sim);
+        assert_eq!(sim.read_residual("p").0, 26.0);
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(())
 }

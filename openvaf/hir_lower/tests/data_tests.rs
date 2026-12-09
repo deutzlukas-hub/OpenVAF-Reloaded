@@ -61,7 +61,31 @@ fn mir_test(file: &Path) -> Result {
     Ok(())
 }
 
+fn random_request_signatures() -> Result {
+    use hir_lower::{CallBackKind, RandomKind};
+    for (kind, name, params) in [
+        (RandomKind::Uniform, "rdist_uniform", 4),
+        (RandomKind::Normal, "rdist_normal", 4),
+        (RandomKind::Exponential, "rdist_exponential", 3),
+        (RandomKind::Poisson, "rdist_poisson", 3),
+        (RandomKind::ChiSquare, "rdist_chi_square", 3),
+        (RandomKind::StudentT, "rdist_t", 3),
+        (RandomKind::Erlang, "rdist_erlang", 4),
+    ] {
+        let callback = CallBackKind::Random(kind);
+        let signature = callback.signature();
+        assert_eq!(signature.name, name);
+        assert_eq!(signature.params, params);
+        assert_eq!(signature.returns, 1);
+        assert!(signature.has_sideeffects);
+        assert!(!callback.op_dependent());
+        assert!(callback.tracked());
+    }
+    Ok(())
+}
+
 harness! {
+    [Test::new("random_request_signatures", &random_request_signatures)],
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("mir", &mir_test, &is_va_file, &ignore_never, &openvaf_test_data("mir"))
 }

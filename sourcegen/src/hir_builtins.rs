@@ -24,7 +24,7 @@ const ANALOG_OPERATORS: [&str; 16] = [
     "transition",
 ];
 
-const UNSUPPORTED: [&str; 43] = [
+const UNSUPPORTED: [&str; 42] = [
     "simprobe",
     "analog_node_alias",
     "analog_port_alias",
@@ -66,7 +66,6 @@ const UNSUPPORTED: [&str; 43] = [
     "rdist_poisson",
     "rdist_uniform",
     "rdist_erlang",
-    "rdist_normal",
     "rdist_t",
 ];
 

@@ -43,8 +43,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                             let cond = self.ctx.use_place(PlaceKind::NamedEvent(event));
                             self.ctx.make_cond(cond, |ctx, branch| {
                                 if branch {
-                                    BodyLoweringCtx { body: self.body, path: self.path, ctx }
-                                        .lower_stmt(body)
+                                    BodyLoweringCtx { ctx, ..*self }.lower_stmt(body)
                                 }
                             });
                         }
@@ -112,7 +111,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
                 self.ctx.make_cond(cond_, |ctx, branch| {
                     let stmt = if branch { then_branch } else { else_branch };
-                    BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(stmt);
+                    BodyLoweringCtx { ctx, ..*self }.lower_stmt(stmt);
                 });
             }
             Stmt::ForLoop { init, cond, incr, body } => {
@@ -152,13 +151,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 return;
             }
             if phases.is_empty() {
-                BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(body);
+                BodyLoweringCtx { ctx, ..*self }.lower_stmt(body);
                 return;
             }
             let in_phase = Self::any_analysis(ctx, phases);
             ctx.make_cond(in_phase, |ctx, in_phase| {
                 if in_phase {
-                    BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(body);
+                    BodyLoweringCtx { ctx, ..*self }.lower_stmt(body);
                 }
             });
         });

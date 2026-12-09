@@ -494,6 +494,17 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
 
                 res
             }
+            BodyValidationDiagnostic::InvalidRandomCall { expr, reason } => {
+                let FileSpan { range, file } = self.expr_src(expr);
+                Report::error()
+                    .with_message(format!("invalid $rdist_normal call: {reason}"))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: reason.to_owned(),
+                    }])
+            }
             BodyValidationDiagnostic::IncompatibleNatureAccess {
                 ref candidates,
                 access_nature,

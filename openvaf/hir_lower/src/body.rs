@@ -1,4 +1,4 @@
-use hir::{AssignmentLhs, BodyRef, Event, ExprId, Node, Stmt, StmtId, Type, Variable};
+use hir::{AssignmentLhs, BodyRef, Event, ExprId, Node, Parameter, Stmt, StmtId, Type, Variable};
 use mir::builder::InstBuilder;
 use mir::{Block, Value};
 use stdx::iter::zip;
@@ -10,9 +10,18 @@ pub struct BodyLoweringCtx<'a, 'c1, 'c2> {
     pub ctx: &'a mut LoweringCtx<'c1, 'c2>,
     pub body: BodyRef<'a>,
     pub path: &'a str,
+    pub(crate) target: Option<Parameter>,
 }
 
-impl<'c1, 'c2> BodyLoweringCtx<'_, 'c1, 'c2> {
+impl<'a, 'c1, 'c2> BodyLoweringCtx<'a, 'c1, 'c2> {
+    pub(crate) fn new(
+        ctx: &'a mut LoweringCtx<'c1, 'c2>,
+        body: BodyRef<'a>,
+        path: &'a str,
+    ) -> Self {
+        Self { ctx, body, path, target: None }
+    }
+
     pub fn lower_entry_stmts(&mut self) {
         // Pre-pass: find variables assigned inside `@(cross)` handlers. Each is backed
         // by retained limit-state slots so it holds its value across timesteps (true
@@ -155,7 +164,7 @@ impl<'c1, 'c2> BodyLoweringCtx<'_, 'c1, 'c2> {
         mut lower_else_val: impl FnMut(BodyLoweringCtx<'_, 'c1, 'c2>) -> Value,
     ) -> Value {
         self.ctx.make_select(cond, |ctx, branch| {
-            let ctx = BodyLoweringCtx { ctx, body: self.body, path: self.path };
+            let ctx = BodyLoweringCtx { ctx, ..*self };
             if branch {
                 lower_then_val(ctx)
             } else {
@@ -170,7 +179,7 @@ impl<'c1, 'c2> BodyLoweringCtx<'_, 'c1, 'c2> {
         mut lower_body: impl FnMut(BodyLoweringCtx<'_, 'c1, 'c2>, bool) -> T,
     ) -> ((Block, T), (Block, T)) {
         self.ctx.make_cond(cond, |ctx, branch| {
-            let ctx = BodyLoweringCtx { ctx, body: self.body, path: self.path };
+            let ctx = BodyLoweringCtx { ctx, ..*self };
             lower_body(ctx, branch)
         })
     }
@@ -192,6 +201,11 @@ impl<'c1, 'c2> BodyLoweringCtx<'_, 'c1, 'c2> {
 impl LoweringCtx<'_, '_> {
     /// Lowers a body
     pub fn lower_expr_body(&mut self, body: BodyRef, i: usize) -> Value {
-        BodyLoweringCtx { ctx: self, body, path: "" }.lower_expr(body.get_entry_expr(i))
+        BodyLoweringCtx::new(self, body, "").lower_expr(body.get_entry_expr(i))
+    }
+
+    pub(crate) fn lower_param_default(&mut self, body: BodyRef, param: Parameter) -> Value {
+        BodyLoweringCtx { ctx: self, body, path: "", target: Some(param) }
+            .lower_expr(body.get_entry_expr(0))
     }
 }

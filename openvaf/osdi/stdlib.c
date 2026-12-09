@@ -31,6 +31,7 @@ extern int strcmp(const char*, const char*);
 #include "header/osdi_0_5.h"
 #endif
 
+#include "header/osdi_random.h"
 
 char *concat(const char *s1, const char *s2) {
   const size_t len1 = strlen(s1);
@@ -232,4 +233,49 @@ double store_delay(void *sim_info_, double *dst, double val) {
   }
 
   return *dst;
+}
+
+/* Return a diagnostic on failure; only successful draws write the sample. */
+#define RDIST_DRAW(name, field, ...) \
+  if (!table || !table->field) return "$rdist_" #name " callback is unavailable"; \
+  *value = table->field(seed, __VA_ARGS__, mode); \
+  return NULL
+
+const char *rdist_uniform(const OsdiRandomTable *table, int32_t seed, double start, double end,
+                          uint32_t mode, double *value) {
+  if (!(start < end)) return "$rdist_uniform requires start < end";
+  RDIST_DRAW(uniform, uniform, start, end);
+}
+
+const char *rdist_normal(const OsdiRandomTable *table, int32_t seed, double mean, double deviation,
+                         uint32_t mode, double *value) {
+  RDIST_DRAW(normal, normal, mean, deviation);
+}
+
+/* VAMS-2023 9.13.2 requires positive parameters for these distributions. */
+#define RDIST_POSITIVE(name, field, arg) \
+const char *rdist_##name(const OsdiRandomTable *table, int32_t seed, double arg, \
+                        uint32_t mode, double *value) { \
+  if (!(arg > 0)) return "$rdist_" #name " requires " #arg " > 0"; \
+  RDIST_DRAW(name, field, arg); \
+}
+
+RDIST_POSITIVE(exponential, exponential, mean)
+RDIST_POSITIVE(poisson, poisson, mean)
+RDIST_POSITIVE(chi_square, chi_square, degrees)
+RDIST_POSITIVE(t, student_t, degrees)
+
+const char *rdist_erlang(const OsdiRandomTable *table, int32_t seed, double stages, double mean,
+                         uint32_t mode, double *value) {
+  if (!(stages > 0)) return "$rdist_erlang requires stages > 0";
+  if (!(mean > 0)) return "$rdist_erlang requires mean > 0";
+  RDIST_DRAW(erlang, erlang, stages, mean);
+}
+
+#undef RDIST_DRAW
+#undef RDIST_POSITIVE
+
+void rdist_error(void *handle, uint32_t *flags, const char *message) {
+  *flags |= EVAL_RET_FLAG_FATAL;
+  osdi_log(handle, (char *)message, LOG_LVL_FATAL);
 }

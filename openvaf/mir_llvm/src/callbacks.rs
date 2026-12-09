@@ -7,6 +7,7 @@ pub trait InlineCallbackBuilder<'ll> {
         &self,
         builder: &Builder<'_, '_, 'll>,
         state: &Box<[&'ll llvm_sys::LLVMValue]>,
+        args: &[&'ll llvm_sys::LLVMValue],
     ) -> &'ll llvm_sys::LLVMValue;
     fn return_type(
         &self,

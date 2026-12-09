@@ -17,6 +17,7 @@ use stdx::iter::zip;
 
 #[allow(warnings)]
 mod osdi_0_5;
+pub mod osdi_random;
 
 pub use osdi_0_5::*;
 
@@ -323,8 +324,17 @@ impl OsdiInstance {
 }
 
 pub unsafe fn load_osdi_lib(path: &Utf8Path) -> Result<&'static [OsdiDescriptor]> {
+    load_osdi_lib_with_random(path, |_| {})
+}
+
+/// Populate callback storage before exposing descriptors. The caller must load
+/// an unused library image, supply lifetime-stable callbacks, and never rebind
+/// that image while it can be executing setup.
+pub unsafe fn load_osdi_lib_with_random(
+    path: &Utf8Path,
+    bind: impl FnOnce(&mut osdi_random::OsdiRandomTable),
+) -> Result<&'static [OsdiDescriptor]> {
     let lib = Library::new(path.as_str())?;
-    let lib = Box::leak(Box::new(lib));
 
     let major_version: &u32 = *lib.get(b"OSDI_VERSION_MAJOR\0")?;
     let minor_version: &u32 = *lib.get(b"OSDI_VERSION_MINOR\0")?;
@@ -332,6 +342,8 @@ pub unsafe fn load_osdi_lib(path: &Utf8Path) -> Result<&'static [OsdiDescriptor]
     if *major_version != 0 || *minor_version != 5 {
         bail!("invalid version v{major_version}.{minor_version}",);
     }
+    populate_random_callbacks(&lib, bind)?;
+    let lib = Box::leak(Box::new(lib));
 
     let num_descriptors: &u32 = *lib.get(b"OSDI_NUM_DESCRIPTORS\0")?;
     let descriptors: *const OsdiDescriptor = *lib.get(b"OSDI_DESCRIPTORS\0")?;
@@ -358,6 +370,27 @@ pub unsafe fn load_osdi_lib(path: &Utf8Path) -> Result<&'static [OsdiDescriptor]
         }
     }
     Ok(descriptors)
+}
+
+unsafe fn populate_random_callbacks(
+    lib: &Library,
+    bind: impl FnOnce(&mut osdi_random::OsdiRandomTable),
+) -> Result<()> {
+    use osdi_random::*;
+    let symbols: [&[u8]; 2] = [b"OSDI_RANDOM_TABLE_SIZE\0", b"OSDI_RANDOM_TABLE\0"];
+    if !symbols.iter().any(|name| lib.get::<*const c_void>(*name).is_ok()) {
+        return Ok(());
+    }
+    // Any extension symbol requires the complete metadata contract. Ordinary
+    // models do not need the extension or a callback provider.
+    let size = **lib.get::<*const u32>(symbols[0])?;
+    let table = *lib.get::<*mut OsdiRandomTable>(symbols[1])?;
+    if size < std::mem::size_of::<OsdiRandomTable>() as u32 {
+        bail!("random callback table is too small");
+    }
+    // Write pointers directly into library-owned storage, not a copied table.
+    bind(&mut *table);
+    Ok(())
 }
 
 unsafe extern "C" fn osdi_log(handle: *mut c_void, msg: *const c_char, lvl: u32) {

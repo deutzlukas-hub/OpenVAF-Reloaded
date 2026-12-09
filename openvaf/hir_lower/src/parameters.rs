@@ -14,6 +14,13 @@ use crate::callbacks::ParamInfoKind;
 use crate::ctx::LoweringCtx;
 use crate::{CallBackKind, HirInterner, ParamKind, PlaceKind};
 
+/// The setup function being compiled, independent of the parameter's classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupPhase {
+    Model,
+    Instance,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct CmpOps {
     lt: Option<Opcode>,
@@ -57,6 +64,8 @@ impl HirInterner {
         build_stores: bool,
         params: &[Parameter],
         hidden_params: &[(Parameter, Option<ParamsetAssignment>)],
+        deferred_bounds_checks: &[Parameter],
+        phase: SetupPhase,
     ) {
         let mut default_vals = if build_stores { vec![GRAVESTONE; params.len()] } else { vec![] };
 
@@ -68,6 +77,7 @@ impl HirInterner {
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
         let mut ctx = LoweringCtx::new(db, builder, true, self);
+        ctx.setup_phase = Some(phase);
 
         for (i, param) in params.iter().copied().enumerate() {
             let mut param_val = ctx.use_param(ParamKind::Param(param));
@@ -87,6 +97,8 @@ impl HirInterner {
             let body = param.init(db);
             let ty = param.ty(db);
             let bounds = param.bounds(db);
+            // Defer only bounds checks; initialize the value in its original setup phase.
+            let bounds = if deferred_bounds_checks.contains(&param) { &[][..] } else { &*bounds };
 
             let ops = CmpOps::from_ty(&ty);
             let invalid = ctx.dec_callback(CallBackKind::ParamInfo(ParamInfoKind::Invalid, param));
@@ -96,10 +108,10 @@ impl HirInterner {
                     // Builds the if block for the case when param is given
                     if build_stores {
                         let exit = ctx.create_block();
-                        let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
+                        let mut ctx = BodyLoweringCtx::new(ctx, body.borrow(), "");
                         ctx.check_param(
                             param_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::From,
                             ops,
@@ -108,7 +120,7 @@ impl HirInterner {
                         );
                         ctx.check_param(
                             param_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::Exclude,
                             ops,
@@ -121,13 +133,13 @@ impl HirInterner {
                 } else {
                     // Builds the else block for the case when param is not given
                     let default_body = assignment_body.as_ref().unwrap_or(&body);
-                    let default_val = ctx.lower_expr_body(default_body.borrow(), 0);
+                    let default_val = ctx.lower_param_default(default_body.borrow(), param);
                     if build_stores {
                         let exit = ctx.create_block();
-                        let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
+                        let mut ctx = BodyLoweringCtx::new(ctx, body.borrow(), "");
                         ctx.check_param(
                             default_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::From,
                             ops,
@@ -136,7 +148,7 @@ impl HirInterner {
                         );
                         ctx.check_param(
                             default_val,
-                            &bounds,
+                            bounds,
                             &[],
                             ConstraintKind::Exclude,
                             ops,
@@ -176,7 +188,7 @@ impl HirInterner {
                 let max_exclusive =
                     ctx.dec_callback(CallBackKind::ParamInfo(ParamInfoKind::MaxExclusive, param));
 
-                let mut ctx = BodyLoweringCtx { ctx: &mut ctx, body: body.borrow(), path: "" };
+                let mut ctx = BodyLoweringCtx::new(&mut ctx, body.borrow(), "");
                 let mut lowered_bounds = None;
                 let precomputed_vals = bounds
                     .iter()
@@ -294,10 +306,10 @@ impl HirInterner {
 
             // first from bounds (here we also get min/max from)
             let exit = ctx.create_block();
-            let mut ctx = BodyLoweringCtx { ctx: &mut ctx, body: body.borrow(), path: "" };
+            let mut ctx = BodyLoweringCtx::new(&mut ctx, body.borrow(), "");
             ctx.check_param(
                 param_val,
-                &bounds,
+                bounds,
                 &precomputed_vals,
                 ConstraintKind::From,
                 ops,
@@ -306,7 +318,7 @@ impl HirInterner {
             );
             ctx.check_param(
                 param_val,
-                &bounds,
+                bounds,
                 &precomputed_vals,
                 ConstraintKind::Exclude,
                 ops,
@@ -324,6 +336,42 @@ impl HirInterner {
             *val = replace(&mut self.outputs[&PlaceKind::Param(param)], Some(output_val).into())
                 .unwrap_unchecked();
         }
+    }
+
+    pub fn insert_param_bounds_checks(
+        &mut self,
+        db: &CompilationDB,
+        func: &mut Function,
+        literals: &mut Rodeo,
+        params: &[Parameter],
+    ) {
+        if params.is_empty() {
+            return;
+        }
+        let mut ctx = FunctionBuilderContext::default();
+        let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
+        let mut ctx = LoweringCtx::new(db, builder, true, self);
+        for &param in params {
+            let value = ctx.use_param(ParamKind::Param(param));
+            let invalid = ctx.dec_callback(CallBackKind::ParamInfo(ParamInfoKind::Invalid, param));
+            let exit = ctx.create_block();
+            let body = param.init(db);
+            let mut body = BodyLoweringCtx::new(&mut ctx, body.borrow(), "");
+            for kind in [ConstraintKind::From, ConstraintKind::Exclude] {
+                body.check_param(
+                    value,
+                    &param.bounds(db),
+                    &[],
+                    kind,
+                    CmpOps::from_ty(&param.ty(db)),
+                    invalid,
+                    exit,
+                );
+            }
+            ctx.switch_to_block(exit);
+        }
+        ctx.ensured_sealed();
+        ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
     }
 }
 

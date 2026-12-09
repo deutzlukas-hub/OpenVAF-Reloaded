@@ -2,6 +2,7 @@ use std::mem::replace;
 
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
+use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     expr::Event, BranchId, BuiltIn, DefWithBodyId, DisciplineId, Expr, ExprId, FunctionArgLoc,
     Literal, Lookup, ModuleBodyKind, NatureId, NodeId, ParamId, ParamsetAssignId, Path, Stmt,
@@ -10,12 +11,13 @@ use hir_def::{
 use stdx::impl_display;
 use syntax::ast::AssignOp;
 use syntax::name::{AsIdent, Name};
+use syntax::AstNode;
 
 use crate::builtin::{
     ABSDELAY_MAX, DDT_TOL, IDT_IC_ASSERT_TOL, NATURE_ACCESS_BRANCH, NATURE_ACCESS_NODES,
     NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW, NOISE_TABLE_INLINE, NOISE_TABLE_INLINE_NAME,
 };
-use crate::db::HirTyDB;
+use crate::db::{resolve_paramset_assignment_target, Alias, HirTyDB};
 use crate::inference::{BranchWrite, InferenceResult, ResolvedFun};
 use crate::lower::BranchKind;
 use crate::types::{Signature, Ty};
@@ -105,6 +107,11 @@ pub enum BodyValidationDiagnostic {
     UnsupportedFunction {
         expr: ExprId,
         func: BuiltIn,
+    },
+
+    InvalidRandomCall {
+        expr: ExprId,
+        reason: &'static str,
     },
 
     IncompatibleNatureAccess {
@@ -745,6 +752,52 @@ impl ExprValidator<'_, '_> {
         self.parent.body.exprs[expr].walk_child_exprs(|child| self.validate_expr(child))
     }
 
+    fn valid_random_seed(&self, seed: ExprId) -> bool {
+        if matches!(self.parent.body.exprs[seed], Expr::Path { .. }) {
+            // Ordinary variables are still rejected by constant-context validation.
+            return matches!(
+                self.parent.infer.expr_types.get(seed),
+                Some(Ty::Param(hir_def::Type::Integer, _) | Ty::Var(hir_def::Type::Integer, _))
+            );
+        }
+        let literal = match self.parent.body.exprs[seed] {
+            Expr::UnaryOp {
+                expr,
+                op: syntax::ast::UnaryOp::Identity | syntax::ast::UnaryOp::Neg,
+            } => expr,
+            _ => seed,
+        };
+        matches!(self.parent.body.exprs[literal], Expr::Literal(Literal::Int(_)))
+    }
+
+    fn random_target_is_instance(&self) -> bool {
+        let db = self.parent.db;
+        let param = match self.parent.owner {
+            DefWithBodyId::ParamId(param) => param,
+            DefWithBodyId::ParamsetAssignId(assignment) => {
+                match resolve_paramset_assignment_target(db, assignment) {
+                    Some(ScopeDefItem::ParamId(param)) => param,
+                    Some(ScopeDefItem::AliasParamId(alias)) => match db.resolve_alias(alias) {
+                        Some(Alias::Param(param)) => param,
+                        _ => return false,
+                    },
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+        let loc = param.lookup(db.upcast());
+        let ast = db.ast_id_map(loc.scope.root_file).get(loc.ast_id(db.upcast()));
+        let root = db.parse(loc.scope.root_file).tree();
+        let param = ast.to_node(root.syntax());
+        // Explicit instance mode requires the declaration's instance attribute,
+        // independently of dependency-driven setup phases for hidden parameters.
+        syntax::ast::attrs(&param.syntax().parent().unwrap())
+            .find(|attr| attr.name().is_some_and(|name| name.text() == "type"))
+            .and_then(|attr| attr.val()?.as_str_literal())
+            .is_some_and(|kind| kind == "instance")
+    }
+
     fn validate_builtin(
         &mut self,
         name: &Option<Path>,
@@ -754,6 +807,51 @@ impl ExprValidator<'_, '_> {
         signature: Option<Signature>,
     ) {
         match call {
+            BuiltIn::rdist_normal => {
+                let allowed = if let DefWithBodyId::ParamId(param) = self.parent.owner {
+                    let scope = param.lookup(self.parent.db.upcast()).scope;
+                    matches!(
+                        scope.def_map(self.parent.db.upcast())[scope.local_scope].origin,
+                        hir_def::nameres::ScopeOrigin::Module(_)
+                            | hir_def::nameres::ScopeOrigin::Paramset(_)
+                    ) && self.stmt == self.parent.body.entry_stmts[0]
+                } else if matches!(self.parent.owner, DefWithBodyId::ParamsetAssignId(_)) {
+                    self.stmt == self.parent.body.entry_stmts[0]
+                } else {
+                    false
+                };
+                if !allowed {
+                    self.report(BodyValidationDiagnostic::InvalidRandomCall {
+                        expr,
+                        reason: "only parameter/localparam initializers and paramset assignments are supported",
+                    });
+                } else if let Some(&mode) = args.get(3) {
+                    if !matches!(&self.parent.body.exprs[mode],
+                        Expr::Literal(Literal::String(value)) if value.as_ref() == "global" || value.as_ref() == "instance")
+                    {
+                        self.report(BodyValidationDiagnostic::InvalidRandomCall {
+                            expr: mode,
+                            reason: "sampling mode must be the literal \"global\" or \"instance\"",
+                        });
+                    } else if matches!(&self.parent.body.exprs[mode],
+                        Expr::Literal(Literal::String(value)) if value.as_ref() == "instance")
+                        && !self.random_target_is_instance()
+                    {
+                        self.report(BodyValidationDiagnostic::InvalidRandomCall {
+                            expr: mode,
+                            reason: "instance sampling requires an instance parameter",
+                        });
+                    }
+                }
+                if let Some(&seed) = args.first().filter(|_| signature.is_some()) {
+                    if !self.valid_random_seed(seed) {
+                        self.report(BodyValidationDiagnostic::InvalidRandomCall {
+                            expr: seed,
+                            reason: "seed must be an integer parameter/localparam reference or signed decimal integer literal",
+                        });
+                    }
+                }
+            }
             _ if call.is_unsupported() => self
                 .parent
                 .diagnostics

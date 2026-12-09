@@ -3,15 +3,17 @@ use std::iter::FilterMap;
 
 use ahash::{AHashMap, AHashSet};
 use bitset::HybridBitSet;
-pub use callbacks::{CallBackKind, NoiseTable, ParamInfoKind, RetFlag};
+pub use callbacks::{CallBackKind, NoiseTable, ParamInfoKind, RandomKind, RetFlag};
 use hir::{
-    Branch, BranchWrite, CompilationDB, Module, Node, ParamSysFun, Parameter, Type, Variable,
+    Branch, BranchWrite, CompilationDB, ExprId, Module, Node, ParamSysFun, Parameter, Type,
+    Variable,
 };
 use indexmap::IndexMap;
 use lasso::Rodeo;
 use mir::builder::InstBuilder;
 use mir::{Const, DataFlowGraph, FuncRef, Function, Inst, KnownDerivatives, Param, Unknown, Value};
 use mir_build::{FunctionBuilder, FunctionBuilderContext, RetBuilder};
+pub use parameters::SetupPhase;
 use rustc_hash::FxHasher;
 use stdx::packed_option::PackedOption;
 use stdx::{impl_debug_display, impl_idx_from};
@@ -138,6 +140,10 @@ impl HiddenStateKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ParamKind {
     Param(Parameter),
+    GlobalRandomSample {
+        param: Parameter,
+        expr: ExprId,
+    },
     Abstime,
     /// Time step of the current transient step, zero outside transient analysis
     TimeStep,
@@ -247,6 +253,11 @@ pub enum PlaceKind {
     IsVoltageSrc(BranchWrite),
     /// A parameter during param initiliztion is mutable (write default in case its not given)
     Param(Parameter),
+    /// A global sample saved only when its model-side draw is reached.
+    GlobalRandomSample {
+        param: Parameter,
+        expr: ExprId,
+    },
     ParamMin(Parameter),
     ParamMax(Parameter),
     BoundStep,
@@ -283,6 +294,7 @@ impl PlaceKind {
             PlaceKind::ImplicitResidual { .. }
             | PlaceKind::Contribute { .. }
             | PlaceKind::BoundStep
+            | PlaceKind::GlobalRandomSample { .. }
             | PlaceKind::AbsDelayTime(_)
             | PlaceKind::AbsDelayMax(_)
             | PlaceKind::SlewOutput(_)
@@ -698,14 +710,12 @@ impl<'a> MirBuilder<'a> {
         let mut hidden_state_init = Vec::with_capacity(self.hidden_state.len());
         if self.procedural {
             let procedural_body = self.module.procedural_block(self.db);
-            let mut body_ctx =
-                BodyLoweringCtx { ctx: &mut ctx, body: procedural_body.borrow(), path: &path };
+            let mut body_ctx = BodyLoweringCtx::new(&mut ctx, procedural_body.borrow(), &path);
             body_ctx.lower_entry_stmts();
         } else {
             let analog_initial_body = self.module.analog_initial_block(self.db);
             let analog_body = self.module.analog_block(self.db);
-            let mut body_ctx =
-                BodyLoweringCtx { ctx: &mut ctx, body: analog_initial_body.borrow(), path: &path };
+            let mut body_ctx = BodyLoweringCtx::new(&mut ctx, analog_initial_body.borrow(), &path);
 
             // lower analog initial blocks first
             if self.blocks == LoweredBlocks::All {
