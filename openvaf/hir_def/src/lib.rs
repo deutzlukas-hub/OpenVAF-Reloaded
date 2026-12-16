@@ -225,6 +225,15 @@ impl_intern!(ModuleId, ModuleLoc, intern_module, lookup_intern_module);
 pub type ParamsetLoc = ItemLoc<item_tree::Paramset>;
 impl_intern!(ParamsetId, ParamsetLoc, intern_paramset, lookup_intern_paramset);
 
+/// The nonempty list of declarations bound to a paramset name, in source order.
+/// Each declaration retains its own identity and scope.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ParamsetDecls {
+    candidates: Arc<[ParamsetId]>,
+}
+
+impl_intern!(ParamsetDeclsId, ParamsetDecls, intern_paramset_decls, lookup_intern_paramset_decls);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ParamsetAssignLoc {
     pub paramset: ParamsetId,

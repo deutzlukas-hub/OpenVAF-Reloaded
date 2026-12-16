@@ -1,9 +1,0 @@
-error: 'choice' was already declared in this scope
-  --> /paramset_duplicate_names.va:7:10
-  |
-4 | paramset choice base;
-  |          ------ help 'choice' was first declared here
-  .
-7 | paramset choice base;
-  |          ^^^^^^ already declared in this scope
-

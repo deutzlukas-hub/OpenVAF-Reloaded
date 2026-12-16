@@ -17,7 +17,8 @@ use crate::db::HirDefDB;
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, EventId, FunctionArgId, FunctionId,
-    InstantiationId, Lookup, ModuleId, NatureAttrId, NatureId, NodeId, ParamId, ParamsetId, VarId,
+    InstantiationId, Lookup, ModuleId, NatureAttrId, NatureId, NodeId, ParamId, ParamsetDeclsId,
+    ParamsetId, VarId,
 };
 
 mod collect;
@@ -62,6 +63,38 @@ impl DefMap {
     pub fn root(&self) -> LocalScopeId {
         self.root_scope
     }
+
+    /// Direct child scopes in collection order, including paramset scopes
+    /// that are not registered for qualified lookup.
+    pub fn root_child_scopes(&self) -> impl Iterator<Item = LocalScopeId> + '_ {
+        self.scopes
+            .iter_enumerated()
+            .filter_map(|(id, scope)| (scope.parent == Some(self.root())).then_some(id))
+    }
+
+    /// Visit registered modules and every paramset in source order.
+    pub fn diagnostic_scopes<'a>(
+        &'a self,
+        db: &'a dyn HirDefDB,
+    ) -> impl Iterator<Item = LocalScopeId> + 'a {
+        let children = &self[self.root()].children;
+        self.root_child_scopes().filter(move |&scope| match self[scope].origin {
+            // Function maps can only resolve parents registered in `children`.
+            ScopeOrigin::Module(module) => {
+                children.get(&module.lookup(db).name(db)) == Some(&scope)
+            }
+            ScopeOrigin::Paramset(_) => true,
+            _ => false,
+        })
+    }
+
+    /// Enumerates individual paramset declarations in source order.
+    pub fn paramset_ids(&self) -> impl Iterator<Item = ParamsetId> + '_ {
+        self.root_child_scopes().filter_map(|scope| match self[scope].origin {
+            ScopeOrigin::Paramset(id) => Some(id),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Debug, Hash, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +109,7 @@ impl From<NatureAttrId> for NatureAccess {
 #[derive(Debug, Hash, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeDefItem {
     ModuleId(ModuleId),
-    ParamsetId(ParamsetId),
+    ParamsetDeclsId(ParamsetDeclsId),
     BlockId(BlockId),
     NatureId(NatureId),
     NatureAccess(NatureAccess),
@@ -100,7 +133,10 @@ impl ScopeDefItem {
     pub fn ast_id(&self, db: &dyn HirDefDB) -> Option<ErasedAstId> {
         let id: ErasedAstId = match self {
             ScopeDefItem::ModuleId(module) => module.lookup(db).ast_id(db).into(),
-            ScopeDefItem::ParamsetId(paramset) => paramset.lookup(db).ast_id(db).into(),
+            ScopeDefItem::ParamsetDeclsId(declarations) => {
+                // Anchor diagnostics about the binding at its first declaration.
+                declarations.lookup(db).candidates[0].lookup(db).ast_id(db).into()
+            }
             ScopeDefItem::BlockId(block) => block.lookup(db).ast.into(),
             ScopeDefItem::NatureId(nature) => nature.lookup(db).ast_id(db).into(),
             ScopeDefItem::NatureAccess(access) => access.0.lookup(db).ast_id(db).into(),
@@ -135,8 +171,8 @@ impl ScopeDefItem {
                 .name()?
                 .syntax()
                 .text_range(),
-            ScopeDefItem::ParamsetId(paramset) => ast_id_map
-                .get(paramset.lookup(db).ast_id(db))
+            ScopeDefItem::ParamsetDeclsId(declarations) => ast_id_map
+                .get(declarations.lookup(db).candidates[0].lookup(db).ast_id(db))
                 .to_node(parse.tree().syntax())
                 .name()?
                 .syntax()
@@ -231,7 +267,7 @@ impl ScopeDefItem {
 
 impl_from! {
     ModuleId,
-    ParamsetId,
+    ParamsetDeclsId,
     BlockId,
     NatureId,
     NatureAccess,
@@ -274,7 +310,7 @@ macro_rules! scope_item_kinds {
 
 scope_item_kinds! {
     ModuleId => "module",
-    ParamsetId => "paramset",
+    ParamsetDeclsId => "paramset",
     BlockId => "block scope",
     NatureId => "nature",
     DisciplineId => "discipline",
@@ -374,6 +410,25 @@ impl DefMap {
         })
     }
 
+    /// Resolves a paramset name to all its declarations in source order.
+    /// A unique name returns one candidate; no candidate is selected here.
+    pub fn resolve_paramsets_in_scope(
+        &self,
+        scope: LocalScopeId,
+        name: &Name,
+        db: &dyn HirDefDB,
+    ) -> Result<Arc<[ParamsetId]>, PathResolveError> {
+        let declaration = self.resolve_local_name_in_scope(scope, name)?;
+        match declaration {
+            ScopeDefItem::ParamsetDeclsId(id) => Ok(id.lookup(db).candidates),
+            _ => Err(PathResolveError::ExpectedItemKind {
+                name: name.clone(),
+                expected: ParamsetDeclsId::NAME,
+                found: declaration.into(),
+            }),
+        }
+    }
+
     pub fn resolve_normal_item_path_in_scope<T: ScopeDefItemKind>(
         &self,
         scope: LocalScopeId,
@@ -447,7 +502,6 @@ impl DefMap {
 
         scope = match decl {
             ScopeDefItem::ModuleId(module) => module.lookup(db).scope.local_scope,
-            ScopeDefItem::ParamsetId(paramset) => paramset.lookup(db).scope.local_scope,
 
             ScopeDefItem::BlockId(block) => match db.block_def_map(block) {
                 Some(block_map) => {

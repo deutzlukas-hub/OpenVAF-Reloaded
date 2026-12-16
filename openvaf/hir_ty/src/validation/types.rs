@@ -67,9 +67,11 @@ impl TypeValidationCtx<'_> {
                 ScopeDefItem::NatureId(nature) => self.verify_nature(nature),
                 ScopeDefItem::DisciplineId(discipline) => self.verify_discipline(discipline),
                 ScopeDefItem::ModuleId(module) => self.verify_module(module),
-                ScopeDefItem::ParamsetId(paramset) => self.verify_paramset(paramset),
                 _ => (),
             }
+        }
+        for paramset in self.def_map.paramset_ids() {
+            self.verify_paramset(paramset);
         }
     }
 

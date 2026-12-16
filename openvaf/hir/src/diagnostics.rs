@@ -50,9 +50,8 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
 
     // AST -> HIR lowering of modules
     collect_def_map(db, &def_map, root_file, &parse, &sm, &ast_id_map, sink);
-    let root_scope = def_map.root();
-    for child in def_map[root_scope].children.values() {
-        if let ScopeOrigin::Module(module) = def_map[*child].origin {
+    for child in def_map.diagnostic_scopes(db) {
+        if let ScopeOrigin::Module(module) = def_map[child].origin {
             collect_body_diagnostcs(
                 db,
                 sink,
@@ -80,7 +79,7 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
                 root_file,
                 &ast_id_map,
             )
-        } else if let ScopeOrigin::Paramset(paramset) = def_map[*child].origin {
+        } else if let ScopeOrigin::Paramset(paramset) = def_map[child].origin {
             collect_paramset_body_diagnostics(
                 db,
                 sink,
@@ -92,7 +91,7 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
             );
         }
 
-        collect_scope(db, &def_map, &parse, &sm, &ast_id_map, root_file, sink, *child)
+        collect_scope(db, &def_map, &parse, &sm, &ast_id_map, root_file, sink, child)
     }
 }
 

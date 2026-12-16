@@ -17,7 +17,8 @@ use crate::item_tree::{
 };
 use crate::{
     BlockId, BlockLoc, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc, Intern, ItemLoc,
-    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ParamsetLoc, ScopeId,
+    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ParamsetDecls, ParamsetId,
+    ParamsetLoc, ScopeId,
 };
 
 /// The public `.name` every built-in ngspice device (`SPICEdev::DEVpublic`)
@@ -300,6 +301,7 @@ impl DefCollector<'_> {
         // Verilog-A, unlike this collector's original single forward pass).
         let mut modules = Vec::new();
         let mut paramsets = Vec::new();
+        let mut paramset_declarations: IndexMap<Name, Vec<_>> = IndexMap::new();
         for item in &*self.tree.top_level {
             match *item {
                 RootItem::Module(module) => {
@@ -307,21 +309,8 @@ impl DefCollector<'_> {
                     modules.push((module, module_id, scope));
                 }
                 RootItem::Paramset(paramset) => {
-                    let id = ParamsetLoc { scope: self.next_scope(), id: paramset }.intern(self.db);
-                    let scope = self.new_scope(ScopeOrigin::Paramset(id), root_scope);
-                    insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
-                    let name = self.tree[paramset].name.clone();
-                    // Duplicates are invalid until overload resolution is supported.
-                    // Keep the first definition available for root lookup.
-                    if let Some(&old) = self.map[root_scope].declarations.get(&name) {
-                        self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
-                            old,
-                            new: id.into(),
-                            name,
-                        });
-                    } else {
-                        self.insert_scope(root_scope, scope, name, id);
-                    }
+                    let scope =
+                        self.predeclare_paramset(paramset, root_scope, &mut paramset_declarations);
                     paramsets.push((paramset, scope));
                 }
                 RootItem::Nature(nature) => {
@@ -346,6 +335,8 @@ impl DefCollector<'_> {
                 }
             }
         }
+
+        self.intern_overloaded_paramset_decls(root_scope, paramset_declarations);
 
         // Validate paramset bases after predeclaring all modules, so a base
         // can refer to a module declared later in the file.
@@ -377,6 +368,53 @@ impl DefCollector<'_> {
         insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
         self.check_reserved_module_name(module);
         (module_id, scope)
+    }
+
+    fn predeclare_paramset(
+        &mut self,
+        paramset: ItemTreeId<Paramset>,
+        root_scope: LocalScopeId,
+        paramset_declarations: &mut IndexMap<Name, Vec<ParamsetId>>,
+    ) -> LocalScopeId {
+        let id = ParamsetLoc { scope: self.next_scope(), id: paramset }.intern(self.db);
+        let scope = self.new_scope(ScopeOrigin::Paramset(id), root_scope);
+        insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
+
+        let name = self.tree[paramset].name.clone();
+        // Reserve the name for collision checks. Only the candidate owns its scope.
+        let previous = self.map[root_scope].declarations.get(&name).copied();
+        if !matches!(previous, Some(ScopeDefItem::ParamsetDeclsId(_))) {
+            let binding = ParamsetDecls { candidates: Arc::from([id]) }.intern(self.db);
+            if let Some(old) = previous {
+                self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                    old,
+                    new: binding.into(),
+                    name,
+                });
+                return scope;
+            }
+            self.insert_decl(root_scope, name.clone(), binding);
+        }
+        paramset_declarations.entry(name).or_default().push(id);
+        scope
+    }
+
+    fn intern_overloaded_paramset_decls(
+        &mut self,
+        root_scope: LocalScopeId,
+        paramset_declarations: IndexMap<Name, Vec<ParamsetId>>,
+    ) {
+        // Intern each complete overload list once, after all namespace collisions
+        // have been diagnosed. A later non-paramset binding takes precedence.
+        let root = &mut self.map[root_scope];
+        for (name, candidates) in paramset_declarations {
+            if candidates.len() > 1
+                && matches!(root.declarations.get(&name), Some(ScopeDefItem::ParamsetDeclsId(_)))
+            {
+                let declarations = ParamsetDecls { candidates: candidates.into() }.intern(self.db);
+                root.declarations.insert(name, declarations.into());
+            }
+        }
     }
 
     fn collect_paramset_bases(&mut self, root_scope: LocalScopeId) {

@@ -110,17 +110,10 @@ impl CompilationUnit {
             .collect()
     }
 
-    /// Enumerates named paramsets separately from their associated modules.
+    /// Enumerates every paramset declaration in source order, including overloads.
     pub fn paramsets(self, db: &CompilationDB) -> Vec<Paramset> {
         let root_def_map = db.def_map(self.root_file);
-        root_def_map[root_def_map.entry()]
-            .declarations
-            .values()
-            .filter_map(|def| match *def {
-                ScopeDefItem::ParamsetId(id) => Some(Paramset { id }),
-                _ => None,
-            })
-            .collect()
+        root_def_map.paramset_ids().map(|id| Paramset { id }).collect()
     }
 
     pub fn ast(&self, db: &CompilationDB) -> attributes::AstCache {
@@ -480,7 +473,7 @@ impl Scope {
                     // `hir_def::ItemTree`/`DefMap`. Add a `ScopeDef`
                     // variant here if IDE-facing tooling needs it later.
                     ScopeDefItem::BuiltIn(_)
-                    | ScopeDefItem::ParamsetId(_)
+                    | ScopeDefItem::ParamsetDeclsId(_)
                     | ScopeDefItem::NatureId(_)
                     | ScopeDefItem::NatureAccess(_)
                     | ScopeDefItem::DisciplineId(_)
