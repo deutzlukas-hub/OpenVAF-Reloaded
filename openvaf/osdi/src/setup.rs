@@ -249,7 +249,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
-                if !self.module.info.params[param].is_instance {
+                if !self.module.info.params()[param].is_instance {
                     let id =
                         model_data.params.get_index_of(param).unwrap() + inst_data.params.len();
                     let err_param = cx.const_unsigned_int(id as u32);

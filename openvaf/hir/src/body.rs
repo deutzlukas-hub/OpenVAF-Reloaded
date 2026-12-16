@@ -48,6 +48,18 @@ impl<'a> BodyRef<'a> {
         &self.body.entry_stmts
     }
 
+    /// Visits expression roots attached to statements, including nested statements.
+    pub fn for_each_stmt_expr(&self, mut visit: impl FnMut(ExprId)) {
+        for stmt in self.body.stmts.iter() {
+            stmt.walk_child_exprs(&mut visit);
+        }
+    }
+
+    /// Visits the immediate syntax children of an expression without resolving them.
+    pub fn for_each_child_expr(&self, expr: ExprId, visit: impl FnMut(ExprId)) {
+        self.body.exprs[expr].walk_child_exprs(visit);
+    }
+
     /// Returns the type that was inferred for this expression
     pub fn expr_type(&self, expr: ExprId) -> Type {
         self.infere.expr_types[expr].to_value().unwrap()

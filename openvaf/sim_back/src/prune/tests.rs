@@ -5,13 +5,13 @@ use hir::Node;
 use indoc::indoc;
 use lasso::Rodeo;
 
-use crate::{context, CompilationDB};
+use crate::{context, CompilationDB, DeviceInfo};
 
 fn compile(src: &str) -> (AHashSet<Node>, CompilationDB) {
     let db = CompilationDB::new_virtual(src).unwrap();
     let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
     let mut literals = Rodeo::new();
-    let mut context = context::Context::new(&db, &mut literals, &module, &[], true);
+    let mut context = context::Context::new(&db, &mut literals, DeviceInfo::Module(&module), &[], true);
     context.compute_outputs(true);
     context.compute_cfg();
     context.optimize();

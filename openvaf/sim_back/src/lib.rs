@@ -1,9 +1,11 @@
+pub use device_info::DeviceInfo;
 use hir::{BranchWrite, CompilationDB, Node};
 use hir_lower::{CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind};
 use lasso::Rodeo;
 use mir::Function;
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
+pub use paramset_info::{collect_paramsets, HiddenParam, ParamsetInfo};
 use stdx::impl_debug_display;
 
 use crate::context::{Context, OptimiziationStage};
@@ -14,10 +16,12 @@ use crate::topology::Topology;
 
 mod context;
 pub mod dae;
+mod device_info;
 pub mod init;
 mod module_info;
 pub mod node_collapse;
 mod noise;
+mod paramset_info;
 mod topology;
 
 mod util;
@@ -41,7 +45,7 @@ impl_debug_display! {
 }
 
 pub struct CompiledModule<'a> {
-    pub info: &'a ModuleInfo,
+    pub info: DeviceInfo<'a>,
     pub dae_system: DaeSystem,
     pub eval: Function,
     pub intern: HirInterner,
@@ -158,7 +162,7 @@ pub fn print_mir(literals: &Rodeo, func: &Function) {
 }
 
 impl<'a> CompiledModule<'a> {
-    pub fn new(
+    pub fn new_from_module(
         db: &CompilationDB,
         module: &'a ModuleInfo,
         literals: &mut Rodeo,
@@ -167,12 +171,54 @@ impl<'a> CompiledModule<'a> {
         compact: bool,
         dump_hs: bool,
     ) -> CompiledModule<'a> {
+        Self::compile(
+            db,
+            DeviceInfo::Module(module),
+            literals,
+            dump_unopt_mir,
+            dump_mir,
+            compact,
+            dump_hs,
+        )
+    }
+
+    pub fn new_from_paramset(
+        db: &CompilationDB,
+        paramset: &'a ParamsetInfo,
+        base: &'a ModuleInfo,
+        literals: &mut Rodeo,
+        dump_unopt_mir: bool,
+        dump_mir: bool,
+        compact: bool,
+        dump_hs: bool,
+    ) -> CompiledModule<'a> {
+        debug_assert_eq!(paramset.base_module, base.module);
+        Self::compile(
+            db,
+            DeviceInfo::Paramset(paramset, base),
+            literals,
+            dump_unopt_mir,
+            dump_mir,
+            compact,
+            dump_hs,
+        )
+    }
+
+    fn compile(
+        db: &CompilationDB,
+        device: DeviceInfo<'a>,
+        literals: &mut Rodeo,
+        dump_unopt_mir: bool,
+        dump_mir: bool,
+        compact: bool,
+        dump_hs: bool,
+    ) -> CompiledModule<'a> {
         // full Verilog-A semantics (hidden state, events) unless compiling a compact model
         let hidden_vars =
-            if compact { Vec::new() } else { Context::detect_hidden_state(db, literals, module) };
+            if compact { Vec::new() } else { Context::detect_hidden_state(db, literals, &device) };
 
         // Build MIR for the module
-        let mut cx = Context::new(db, literals, module, &hidden_vars, compact);
+        let mut cx = Context::new(db, literals, device, &hidden_vars, compact);
 
         // slew() and last_crossing() state is always hidden state
         let mut hidden_state: Vec<_> = hidden_vars.into_iter().map(HiddenStateKey::Var).collect();
@@ -183,7 +229,7 @@ impl<'a> CompiledModule<'a> {
             _ => None,
         }));
         if dump_hs {
-            println!("Hidden state of {}", module.module.name(db));
+            println!("Hidden state of {}", device.name(db));
             for key in &hidden_state {
                 match *key {
                     HiddenStateKey::Var(var) => println!("  {}", var.name(db)),
@@ -196,7 +242,7 @@ impl<'a> CompiledModule<'a> {
         }
 
         if dump_unopt_mir {
-            println!("Unoptimized MIR (no DAE) of {}", module.module.name(db));
+            println!("Unoptimized MIR (no DAE) of {}", device.name(db));
             print_mir(literals, &cx.func);
         }
 
@@ -212,7 +258,7 @@ impl<'a> CompiledModule<'a> {
         let mut dae_system = DaeSystem::new(&mut cx, topology);
 
         if dump_unopt_mir {
-            println!("Partially optimized MIR (with DAE) of {}", module.module.name(db));
+            println!("Partially optimized MIR (with DAE) of {}", device.name(db));
             print_mir(literals, &cx.func);
         }
 
@@ -234,19 +280,48 @@ impl<'a> CompiledModule<'a> {
         debug_assert!(cx.func.validate());
         debug_assert!(init.func.validate());
 
+        // Filter base module parameter by setup phase without changing base
+        // declaration order.
+        let inst_hidden: Vec<_> = device
+            .hidden_params()
+            .iter()
+            .filter(|hidden| hidden.is_instance)
+            .map(|hidden| (hidden.param, hidden.assignment))
+            .collect();
+        let model_hidden: Vec<_> = device
+            .hidden_params()
+            .iter()
+            .filter(|hidden| !hidden.is_instance)
+            .map(|hidden| (hidden.param, hidden.assignment))
+            .collect();
+
         // TODO: refactor param intilization to use tables
         // Make a list of instance parameters
-        let inst_params: Vec<_> = module
-            .params
+        let inst_params: Vec<_> = device
+            .params()
             .iter()
             .filter_map(|(param, info)| info.is_instance.then_some(*param))
+            .chain(inst_hidden.iter().map(|(param, _)| *param))
             .collect();
         // Add initialization of instance parameters
-        init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params);
+        init.intern.insert_param_init(
+            db,
+            &mut init.func,
+            literals,
+            false,
+            true,
+            &inst_params,
+            &inst_hidden,
+        );
 
         // Model setup MIR
         let mut model_param_setup = Function::default();
-        let model_params: Vec<_> = module.params.keys().copied().collect();
+        let model_params: Vec<_> = device
+            .params()
+            .keys()
+            .copied()
+            .chain(model_hidden.iter().map(|(param, _)| *param))
+            .collect();
         let mut model_param_intern = HirInterner::default();
         model_param_intern.insert_param_init(
             db,
@@ -255,6 +330,7 @@ impl<'a> CompiledModule<'a> {
             false,
             true,
             &model_params,
+            &model_hidden,
         );
         cx.cfg.compute(&model_param_setup);
         simplify_cfg(&mut model_param_setup, &mut cx.cfg);
@@ -262,15 +338,15 @@ impl<'a> CompiledModule<'a> {
         simplify_cfg(&mut model_param_setup, &mut cx.cfg);
 
         if dump_mir {
-            println!("Optimized model setup MIR of {}", module.module.name(db));
+            println!("Optimized model setup MIR of {}", device.name(db));
             print_mir(literals, &model_param_setup);
             println!();
 
-            println!("Optimized instance setup MIR of {}", module.module.name(db));
+            println!("Optimized instance setup MIR of {}", device.name(db));
             print_mir(literals, &init.func);
             println!();
 
-            println!("Optimized evaluation MIR of {}", module.module.name(db));
+            println!("Optimized evaluation MIR of {}", device.name(db));
             print_mir(literals, &cx.func);
             println!();
         }
@@ -278,7 +354,7 @@ impl<'a> CompiledModule<'a> {
         CompiledModule {
             eval: cx.func,
             intern: cx.intern,
-            info: module,
+            info: device,
             dae_system,
             init,
             model_param_intern,

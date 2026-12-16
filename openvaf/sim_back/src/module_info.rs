@@ -3,7 +3,7 @@ use std::hash::BuildHasherDefault;
 use ahash::AHashSet;
 use hir::diagnostics::{BaseDB, ConsoleSink, Diagnostic, FileId, Label, LabelStyle, Report};
 use hir::{
-    CompilationDB, CompilationUnit, DiagnosticSink, Module, ParamSysFun, Parameter,
+    AstCache, CompilationDB, CompilationUnit, DiagnosticSink, Module, ParamSysFun, Parameter,
     ResolvedAliasParameter, ScopeDef, Variable,
 };
 use indexmap::IndexMap;
@@ -118,70 +118,10 @@ impl ModuleInfo {
                 }
 
                 ScopeDef::Parameter(param) => {
-                    let units = param
-                        .get_attr(db, &ast, "units")
-                        .and_then(|attr| {
-                            let lit = attr.val().and_then(|e| e.as_str_literal());
-                            if lit.is_none() {
-                                add_diagnostic(attr.clone(), &IllegalAttr { attr });
-                            }
-                            lit
-                        })
-                        .unwrap_or_default();
-
-                    let desc = param
-                        .get_attr(db, &ast, "desc")
-                        .and_then(|attr| {
-                            let lit = attr.val().and_then(|e| e.as_str_literal());
-                            if lit.is_none() {
-                                add_diagnostic(attr.clone(), &IllegalAttr { attr });
-                            }
-                            lit
-                        })
-                        .unwrap_or_default();
-
-                    let group = param
-                        .get_attr(db, &ast, "group")
-                        .and_then(|attr| {
-                            let lit = attr.val().and_then(|e| e.as_str_literal());
-                            if lit.is_none() {
-                                add_diagnostic(attr.clone(), &IllegalAttr { attr });
-                            }
-                            lit
-                        })
-                        .unwrap_or_default();
-
-                    let type_attr = param.get_attr(db, &ast, "type");
-                    let type_ = param.get_attr(db, &ast, "type").and_then(|attr| {
-                        let lit = attr.val().and_then(|e| e.as_str_literal());
-                        if lit.is_none() {
-                            add_diagnostic(attr.clone(), &IllegalAttr { attr });
-                        }
-                        lit
-                    });
-                    let is_instance = match type_.as_deref() {
-                        Some("instance") => true,
-                        Some("model") | None => false,
-                        Some(found) => {
-                            let attr = type_attr.unwrap();
-                            add_diagnostic(
-                                attr.clone(),
-                                &UnknownType { expr: attr.val().unwrap(), found },
-                            );
-                            false
-                        }
-                    };
-
+                    let name = declarations.to_path(name);
                     params.insert(
                         param,
-                        ParamInfo {
-                            name: declarations.to_path(name),
-                            alias: Vec::new(),
-                            unit: units,
-                            description: desc,
-                            group,
-                            is_instance,
-                        },
+                        ParamInfo::collect(db, &ast, param, name, &mut add_diagnostic),
                     );
                 }
 
@@ -258,6 +198,43 @@ pub struct ParamInfo {
     pub description: String,
     pub group: String,
     pub is_instance: bool,
+}
+
+impl ParamInfo {
+    pub(crate) fn collect(
+        db: &CompilationDB,
+        ast: &AstCache,
+        param: Parameter,
+        name: SmolStr,
+        add_diagnostic: &mut impl FnMut(ast::Attr, &dyn Diagnostic),
+    ) -> Self {
+        let mut attr_string = |key| {
+            param.get_attr(db, ast, key).and_then(|attr| {
+                let lit = attr.val().and_then(|e| e.as_str_literal());
+                if lit.is_none() {
+                    add_diagnostic(attr.clone(), &IllegalAttr { attr });
+                }
+                lit
+            })
+        };
+        let unit = attr_string("units").unwrap_or_default();
+        let description = attr_string("desc").unwrap_or_default();
+        let group = attr_string("group").unwrap_or_default();
+
+        let type_attr = param.get_attr(db, ast, "type");
+        let type_ = attr_string("type");
+        let is_instance = match type_.as_deref() {
+            Some("instance") => true,
+            Some("model") | None => false,
+            Some(found) => {
+                let attr = type_attr.unwrap();
+                add_diagnostic(attr.clone(), &UnknownType { expr: attr.val().unwrap(), found });
+                false
+            }
+        };
+
+        Self { name, alias: Vec::new(), unit, description, group, is_instance }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

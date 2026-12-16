@@ -92,7 +92,7 @@ pub fn compile<'a>(
     let modules: Vec<_> = modules
         .iter()
         .map(|module| {
-            let mir = CompiledModule::new(
+            let mir = CompiledModule::new_from_module(
                 db,
                 module,
                 &mut literals,
@@ -436,14 +436,14 @@ pub fn compile<'a>(
 
 impl OsdiModule<'_> {
     fn intern_names(&self, literals: &mut Rodeo, db: &CompilationDB) {
-        literals.get_or_intern(&*self.info.module.name(db));
+        literals.get_or_intern(&*self.info.name(db));
         self.intern_node_strs(literals, db);
         literals.get_or_intern_static("Multiplier (Verilog-A $mfactor)");
         literals.get_or_intern_static("deg");
         literals.get_or_intern_static("m");
         literals.get_or_intern_static("");
 
-        for param in self.info.params.values() {
+        for param in self.info.params().values() {
             for alias in &param.alias {
                 literals.get_or_intern(&**alias);
             }
@@ -454,13 +454,13 @@ impl OsdiModule<'_> {
             literals.get_or_intern(&param.group);
         }
 
-        for (var, opvar_info) in self.info.op_vars.iter() {
+        for (var, opvar_info) in self.info.module_info().op_vars.iter() {
             literals.get_or_intern(&*var.name(db));
             literals.get_or_intern(&opvar_info.unit);
             literals.get_or_intern(&opvar_info.description);
         }
 
-        for alias_list in self.info.sys_fun_alias.values() {
+        for alias_list in self.info.sys_fun_alias().values() {
             for alias in alias_list {
                 literals.get_or_intern(&**alias);
             }

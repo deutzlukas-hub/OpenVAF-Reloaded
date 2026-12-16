@@ -18,7 +18,7 @@ use mir_llvm::{BuiltCallbackFun, CallbackFun, CodegenCx, LLVMBackend, ModuleLlvm
 use sim_back::dae::DaeSystem;
 use sim_back::init::Initialization;
 use sim_back::node_collapse::NodeCollapse;
-use sim_back::{CompiledModule, ModuleInfo};
+use sim_back::{CompiledModule, DeviceInfo};
 use typed_index_collections::TiVec;
 use typed_indexmap::TiSet;
 
@@ -130,7 +130,7 @@ impl<'a, 'b, 'll> OsdiCompilationUnit<'a, 'b, 'll> {
 }
 
 pub struct OsdiModule<'a> {
-    pub info: &'a ModuleInfo,
+    pub info: DeviceInfo<'a>,
     pub dae_system: &'a DaeSystem,
     pub eval: &'a Function,
     pub intern: &'a HirInterner,
@@ -152,7 +152,10 @@ impl<'a> OsdiModule<'a> {
         module: &'a CompiledModule,
         lim_table: &'a TiSet<OsdiLimId, OsdiLimFunction>,
     ) -> Self {
-        let sym = base_n::encode(module.info.module.uuid(db) as u128, base_n::CASE_INSENSITIVE);
+        let sym = base_n::encode(
+            module.info.module_info().module.uuid(db) as u128,
+            base_n::CASE_INSENSITIVE,
+        );
         let CompiledModule {
             info,
             dae_system,
@@ -169,7 +172,7 @@ impl<'a> OsdiModule<'a> {
         OsdiModule {
             sym,
             lim_table,
-            info,
+            info: *info,
             dae_system,
             eval,
             intern,
