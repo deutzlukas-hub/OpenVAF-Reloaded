@@ -105,6 +105,54 @@ fn compile_and_load_modules(root_file: &Utf8Path, compact: bool) -> &'static [Os
     unsafe { load_osdi_lib(&lib_file).unwrap() }
 }
 
+fn paramset_overloads_compile_independently() -> Result<()> {
+    const BASE: &str = r#"`include "disciplines.vams"
+module base(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real conductance = 1;
+    analog I(p, n) <+ V(p, n) * conductance;
+endmodule
+"#;
+    const FIRST: &str = "
+paramset device base;
+    parameter real scale = 2;
+    .conductance = scale;
+endparamset
+";
+    const SECOND: &str = "
+paramset device base;
+    parameter real scale = 3;
+    .conductance = 2 * scale;
+endparamset
+";
+
+    let temp = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        for order in [[(FIRST, 4.0), (SECOND, 12.0)], [(SECOND, 12.0), (FIRST, 4.0)]] {
+            let [(first, _), (second, _)] = order;
+            let root_file = temp.join(format!("openvaf_paramset_{}.va", stdx::unique_suffix()));
+            std::fs::write(&root_file, format!("{BASE}{first}{second}"))?;
+            let descriptors = compile_and_load_modules(&root_file, compact);
+            assert_eq!(descriptors.len(), order.len());
+            for (descriptor, (_, expected)) in descriptors.iter().zip(order) {
+                assert_eq!(unsafe { load::osdi_str(descriptor.name) }, "device");
+                let model = descriptor.new_model();
+                model.process_params()?;
+                let mut instance = model.new_instance();
+                let mut sim = instance.mock_simulation(&model, descriptor.num_terminals, 300.0)?;
+                sim.set_voltage("p", 2.0);
+                sim.set_voltage("n", 0.0);
+                instance.eval(&model, &mut sim, EvalFlags::empty());
+                instance.load_dae(&model, &mut sim);
+                assert_eq!(sim.read_residual("p"), (expected, 0.0));
+                assert_eq!(sim.read_residual("n"), (-expected, 0.0));
+            }
+        }
+    }
+    Ok(())
+}
+
 // fn integration_test(dir: &str) -> Result {
 //     let path: Utf8PathBuf = project_root().join("integration_tests").try_into().unwrap();
 //     let name = dir.to_lowercase();
@@ -1021,6 +1069,7 @@ harness! {
         Test::new("$limit", &test_limit),
         Test::new("noise", &test_noise),
         Test::new("absdelay_maxdelay_offset", &absdelay_maxdelay_offset_test),
+        Test::new("paramset_overloads_compile_independently", &paramset_overloads_compile_independently),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),
         Test::new("slew", &slew_test),
