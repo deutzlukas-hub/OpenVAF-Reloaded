@@ -1,0 +1,14 @@
+module base;
+    (* desc="reported value" *) real valid_output;
+    (* desc="reported value" *) real bad_real;
+    (* units="samples" *) integer bad_integer;
+    real internal;
+endmodule
+
+paramset ps base;
+    parameter real input_value = 2;
+    .valid_output = input_value * 2;
+    .bad_real = "wrong real";
+    .bad_integer = "wrong integer";
+    .internal = "not an output";
+endparamset

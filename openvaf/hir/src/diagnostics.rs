@@ -3,9 +3,10 @@ use basedb::AstIdMap;
 pub use basedb::{BaseDB, FileId};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::diagnostics::ItemTreeDiagnosticWrapped;
+use hir_def::item_tree::ParamsetItem;
 use hir_def::nameres::diagnostics::DefDiagnosticWrapped;
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem, ScopeOrigin};
-use hir_def::{DefWithBodyId, ModuleBodyKind};
+use hir_def::{DefWithBodyId, Intern, Lookup, ModuleBodyKind, ParamsetAssignLoc, ParamsetId};
 use hir_ty::diagnostics::InferenceDiagnosticWrapped;
 use hir_ty::validation::{
     self, BodyValidationDiagnostic, BodyValidationDiagnosticWrapped,
@@ -79,9 +80,37 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
                 root_file,
                 &ast_id_map,
             )
+        } else if let ScopeOrigin::Paramset(paramset) = def_map[*child].origin {
+            collect_paramset_body_diagnostics(
+                db,
+                sink,
+                paramset,
+                &parse,
+                &sm,
+                root_file,
+                &ast_id_map,
+            );
         }
 
         collect_scope(db, &def_map, &parse, &sm, &ast_id_map, root_file, sink, *child)
+    }
+}
+
+fn collect_paramset_body_diagnostics(
+    db: &CompilationDB,
+    dst: &mut impl DiagnosticSink,
+    paramset: ParamsetId,
+    parse: &Parse<SourceFile>,
+    sm: &SourceMap,
+    root_file: FileId,
+    ast_id_map: &AstIdMap,
+) {
+    let tree = db.item_tree(root_file);
+    for item in &tree[paramset.lookup(db).id].items {
+        if let ParamsetItem::Assignment(assignment) = *item {
+            let id = ParamsetAssignLoc { paramset, id: assignment }.intern(db);
+            collect_body_diagnostcs(db, dst, id.into(), parse, sm, root_file, ast_id_map);
+        }
     }
 }
 

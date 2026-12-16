@@ -1,0 +1,12 @@
+error: 'missing' was not found in the current scope
+  --> /paramset_alias_invalid_destinations.va:7:32
+  |
+7 |     aliasparam missing_alias = missing;
+  |                                ^^^^^^^ not found
+
+error: expected parameter but found module 'base'
+  --> /paramset_alias_invalid_destinations.va:8:31
+  |
+8 |     aliasparam module_alias = base;
+  |                               ^^^^ expected parameter
+

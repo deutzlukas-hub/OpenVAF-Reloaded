@@ -1,0 +1,12 @@
+module base;
+    parameter real r = 1;
+endmodule
+
+paramset ps base;
+    parameter real width = 2;
+    localparam real bound = width + 1;
+    parameter real length = bound + 1 from [bound:inf);
+    parameter real missing_default = missing;
+    parameter real bad_bound = 1 from [missing_bound:inf);
+    localparam real missing_local = missing_local_name;
+endparamset

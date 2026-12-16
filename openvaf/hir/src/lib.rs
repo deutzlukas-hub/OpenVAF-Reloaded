@@ -18,12 +18,13 @@ use basedb::{BaseDB, FileId};
 pub use hir_def::body::{ConstraintValue, ParamConstraint};
 use hir_def::db::HirDefDB;
 pub use hir_def::expr::CaseCond;
+use hir_def::item_tree::ParamsetItem;
 pub use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem};
 use hir_def::{
     AliasParamId, BlockId, BlockLoc, BranchId, DefWithBodyId, DisciplineId, EventId, FunctionId,
-    LocalFunctionArgId, Lookup, ModuleBodyKind, ModuleId, ModuleLoc, NatureAttrId, NatureId,
-    NodeId, ParamId, VarId,
+    Intern, LocalFunctionArgId, Lookup, ModuleBodyKind, ModuleId, ModuleLoc, NatureAttrId,
+    NatureId, NodeId, ParamId, ParamsetAssignId, ParamsetAssignLoc, ParamsetId, VarId,
 };
 pub use hir_def::{BuiltIn, Case, Literal, ParamSysFun, Path, Type};
 pub use hir_ty::builtin;
@@ -109,6 +110,19 @@ impl CompilationUnit {
             .collect()
     }
 
+    /// Enumerates named paramsets separately from their associated modules.
+    pub fn paramsets(self, db: &CompilationDB) -> Vec<Paramset> {
+        let root_def_map = db.def_map(self.root_file);
+        root_def_map[root_def_map.entry()]
+            .declarations
+            .values()
+            .filter_map(|def| match *def {
+                ScopeDefItem::ParamsetId(id) => Some(Paramset { id }),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn ast(&self, db: &CompilationDB) -> attributes::AstCache {
         attributes::AstCache::new(db, self.root_file)
     }
@@ -189,6 +203,72 @@ impl Module {
     ) -> Result<Variable, PathResolveError> {
         let scope = self.id.lookup(db).scope;
         scope.resolve_item_path(db, path).map(|id| Variable { id })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Paramset {
+    id: ParamsetId,
+}
+
+impl Paramset {
+    pub fn name(self, db: &CompilationDB) -> String {
+        let loc = self.id.lookup(db);
+        db.item_tree(loc.scope.root_file)[loc.id].name.to_string()
+    }
+
+    /// Database-local declaration ID, in a separate namespace from module IDs.
+    pub fn uuid(self, _db: &CompilationDB) -> u32 {
+        self.id.as_intern_id().as_u32()
+    }
+
+    /// The associated direct base module; invalid bases are diagnosed by the frontend.
+    pub fn base_module(self, db: &CompilationDB) -> Option<Module> {
+        let loc = self.id.lookup(db);
+        let tree = db.item_tree(loc.scope.root_file);
+        let map = db.def_map(loc.scope.root_file);
+        map.resolve_local_item_in_scope::<ModuleId>(map.root(), &tree[loc.id].base)
+            .ok()
+            .map(|id| Module { id })
+    }
+
+    /// Parameters, localparams, and aliases declared by this paramset
+    pub fn declarations(self, db: &CompilationDB) -> Vec<(Name, ScopeDef)> {
+        Scope::Paramset(self.id).declarations(db)
+    }
+
+    /// Dot-assignments in source order; parameter and alias declarations are excluded.
+    pub fn assignments(self, db: &CompilationDB) -> Vec<ParamsetAssignment> {
+        let loc = self.id.lookup(db);
+        db.item_tree(loc.scope.root_file)[loc.id]
+            .items
+            .iter()
+            .filter_map(|item| match *item {
+                ParamsetItem::Assignment(id) => Some(ParamsetAssignment {
+                    id: ParamsetAssignLoc { paramset: self.id, id }.intern(db),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParamsetAssignment {
+    id: ParamsetAssignId,
+}
+
+impl ParamsetAssignment {
+    /// The written target name, not yet a resolved module declaration.
+    pub fn target_name(self, db: &CompilationDB) -> String {
+        let loc = self.id.lookup(db);
+        let paramset = loc.paramset.lookup(db);
+        db.item_tree(paramset.scope.root_file)[loc.id].name.to_string()
+    }
+
+    /// The independently lowered and type-checked right-hand expression.
+    pub fn value(self, db: &CompilationDB) -> Body {
+        Body::new(self.id.into(), db)
     }
 }
 
@@ -328,6 +408,7 @@ impl From<inference::BranchWrite> for BranchWrite {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
     Module(Module),
+    Paramset(hir_def::ParamsetId),
     Block(Block),
     Function(Function),
 }
@@ -337,6 +418,10 @@ impl Scope {
         match self {
             Scope::Module(module) => {
                 let id = module.lookup(db);
+                (id.scope.local_scope, id.def_map(db))
+            }
+            Scope::Paramset(paramset) => {
+                let id = paramset.lookup(db);
                 (id.scope.local_scope, id.def_map(db))
             }
             Scope::Block(block) => {
@@ -350,7 +435,7 @@ impl Scope {
         }
     }
 
-    /// Iterates over all child modules.
+    /// Iterates over child scopes.
     pub fn children(self, db: &CompilationDB) -> Vec<Scope> {
         let (scope, def_map) = self.def_map_and_scope(db);
         def_map[scope]
@@ -361,13 +446,14 @@ impl Scope {
                     unreachable!("Root scope can not be a child scope")
                 }
                 hir_def::nameres::ScopeOrigin::Module(id) => Scope::Module(Module { id }),
+                hir_def::nameres::ScopeOrigin::Paramset(id) => Scope::Paramset(id),
                 hir_def::nameres::ScopeOrigin::Block(id) => Scope::Block(Block { id }),
                 hir_def::nameres::ScopeOrigin::Function(id) => Scope::Function(Function { id }),
             })
             .collect()
     }
 
-    /// Iterates over all child modules.
+    /// Iterates over declarations in this scope.
     pub fn declarations(self, db: &CompilationDB) -> Vec<(Name, ScopeDef)> {
         let (scope, def_map) = self.def_map_and_scope(db);
         def_map[scope]
@@ -394,6 +480,7 @@ impl Scope {
                     // `hir_def::ItemTree`/`DefMap`. Add a `ScopeDef`
                     // variant here if IDE-facing tooling needs it later.
                     ScopeDefItem::BuiltIn(_)
+                    | ScopeDefItem::ParamsetId(_)
                     | ScopeDefItem::NatureId(_)
                     | ScopeDefItem::NatureAccess(_)
                     | ScopeDefItem::DisciplineId(_)

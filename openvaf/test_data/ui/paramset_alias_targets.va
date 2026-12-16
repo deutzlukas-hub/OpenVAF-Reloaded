@@ -1,0 +1,30 @@
+paramset ps base;
+    .direct = 1;
+    .chained = 2;
+    .forward = 3;
+    .valid = 4;
+    .system_value = 2;
+    .system_link = 3;
+endparamset
+
+paramset ps_other other;
+    .direct = 5;
+endparamset
+
+module base;
+    parameter real r = 0;
+    localparam real fixed = 1;
+    aliasparam direct = fixed;
+    aliasparam chained = direct;
+    aliasparam forward = later;
+    aliasparam later = fixed;
+    aliasparam unused = fixed;
+    aliasparam valid = r;
+    aliasparam system_value = $mfactor;
+    aliasparam system_link = system_value;
+endmodule
+
+module other;
+    parameter real r = 0;
+    aliasparam direct = r;
+endmodule

@@ -1,0 +1,14 @@
+module base;
+    parameter real r = 1;
+    parameter real gain = 1;
+    parameter real offset = 0;
+endmodule
+
+paramset ps base;
+    parameter real width = 2;
+    localparam real factor = 3;
+    aliasparam size = width;
+    .r = size * factor;
+    .gain = missing_value;
+    .offset = missing_offset;
+endparamset

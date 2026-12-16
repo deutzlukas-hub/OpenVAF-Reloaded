@@ -1,0 +1,24 @@
+error: paramset 'broken' has invalid module base 'nowhere'
+   --> /paramset_unknown_targets.va:13:17
+   |
+13 | paramset broken nowhere;
+   |                 ^^^^^^^ 'nowhere' does not name a module in this file
+
+error: paramset 'ps' has unknown assignment target 'only_second' in module 'first'
+  --> /paramset_unknown_targets.va:4:6
+  |
+4 |     .only_second = 3;
+  |      ^^^^^^^^^^^ module 'first' does not declare 'only_second'
+
+error: paramset 'ps' cannot assign to named event 'hit' of module 'first'
+  --> /paramset_unknown_targets.va:5:6
+  |
+5 |     .hit = 4;
+  |      ^^^ 'hit' is a named event, not an assignable target
+
+error: paramset 'ps' has unknown assignment target 'second' in module 'first'
+  --> /paramset_unknown_targets.va:6:6
+  |
+6 |     .second = 5;
+  |      ^^^^^^ module 'first' does not declare 'second'
+

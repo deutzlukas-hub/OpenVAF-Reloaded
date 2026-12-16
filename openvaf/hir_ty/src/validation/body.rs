@@ -4,7 +4,8 @@ use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
 use hir_def::{
     expr::Event, BranchId, BuiltIn, DefWithBodyId, DisciplineId, Expr, ExprId, FunctionArgLoc,
-    Literal, Lookup, ModuleBodyKind, NatureId, NodeId, ParamId, Path, Stmt, StmtId, VarId,
+    Literal, Lookup, ModuleBodyKind, NatureId, NodeId, ParamId, ParamsetAssignId, Path, Stmt,
+    StmtId, VarId,
 };
 use stdx::impl_display;
 use syntax::ast::AssignOp;
@@ -83,6 +84,12 @@ pub enum BodyValidationDiagnostic {
 
     IllegalParamAccess {
         def: ParamId,
+        expr: ExprId,
+        param: ParamId,
+    },
+
+    IllegalParamsetParamAccess {
+        assignment: ParamsetAssignId,
         expr: ExprId,
         param: ParamId,
     },
@@ -655,6 +662,9 @@ impl ExprValidator<'_, '_> {
                         self.validate_nature_access(*nature, expr, args);
                         return;
                     }
+                    // TODO: Check callee-body parameter dependencies together with
+                    // ordinary-module initializer validation. For now, both walk
+                    // call arguments but do not enter called function bodies.
                     _ => (),
                 }
             }
@@ -698,6 +708,20 @@ impl ExprValidator<'_, '_> {
                         );
                     }
                     Ty::Param(_, param) => {
+                        if let DefWithBodyId::ParamsetAssignId(assignment) = self.parent.owner {
+                            let db = self.parent.db.upcast();
+                            let paramset = assignment.lookup(db).paramset;
+                            // TODO: Revisit this interface-only rule when cross-module
+                            // localparam references are supported in setup expressions.
+                            // Inference has already resolved aliases to canonical parameters.
+                            if param.lookup(db).scope != paramset.lookup(db).scope {
+                                self.report(BodyValidationDiagnostic::IllegalParamsetParamAccess {
+                                    assignment,
+                                    expr,
+                                    param,
+                                });
+                            }
+                        }
                         if let DefWithBodyId::ParamId(def) = self.parent.owner {
                             if def.lookup(self.parent.db.upcast()).id
                                 < param.lookup(self.parent.db.upcast()).id

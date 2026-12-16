@@ -1,0 +1,14 @@
+paramset ps_valid resistor;
+endparamset
+
+paramset ps_other resistor;
+endparamset
+
+paramset ps_chain ps_valid;
+endparamset
+
+paramset ps_unknown absent;
+endparamset
+
+module resistor;
+endmodule

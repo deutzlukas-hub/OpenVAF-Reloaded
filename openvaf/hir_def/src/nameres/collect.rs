@@ -13,11 +13,11 @@ use crate::builtin::insert_module_builtin_scope;
 use crate::db::HirDefDB;
 use crate::item_tree::{
     BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree, ItemTreeId, ItemTreeNode,
-    Module, ModuleItem, RootItem,
+    Module, ModuleItem, Paramset, ParamsetItem, RootItem,
 };
 use crate::{
     BlockId, BlockLoc, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc, Intern, ItemLoc,
-    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ScopeId,
+    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ParamsetLoc, ScopeId,
 };
 
 /// The public `.name` every built-in ngspice device (`SPICEdev::DEVpublic`)
@@ -299,14 +299,31 @@ impl DefCollector<'_> {
         // the same file (module declaration order is not significant in
         // Verilog-A, unlike this collector's original single forward pass).
         let mut modules = Vec::new();
+        let mut paramsets = Vec::new();
         for item in &*self.tree.top_level {
             match *item {
                 RootItem::Module(module) => {
                     let (module_id, scope) = self.predeclare_module(module, root_scope);
                     modules.push((module, module_id, scope));
                 }
-                // Header only; paramset name resolution is not implemented yet.
-                RootItem::Paramset(_) => {}
+                RootItem::Paramset(paramset) => {
+                    let id = ParamsetLoc { scope: self.next_scope(), id: paramset }.intern(self.db);
+                    let scope = self.new_scope(ScopeOrigin::Paramset(id), root_scope);
+                    insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
+                    let name = self.tree[paramset].name.clone();
+                    // Duplicates are invalid until overload resolution is supported.
+                    // Keep the first definition available for root lookup.
+                    if let Some(&old) = self.map[root_scope].declarations.get(&name) {
+                        self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                            old,
+                            new: id.into(),
+                            name,
+                        });
+                    } else {
+                        self.insert_scope(root_scope, scope, name, id);
+                    }
+                    paramsets.push((paramset, scope));
+                }
                 RootItem::Nature(nature) => {
                     let id = NatureLoc { root_file: self.root_file, id: nature }.intern(self.db);
                     self.insert_decl(root_scope, self.tree[nature].name.clone(), id);
@@ -330,6 +347,10 @@ impl DefCollector<'_> {
             }
         }
 
+        // Validate paramset bases after predeclaring all modules, so a base
+        // can refer to a module declared later in the file.
+        self.collect_paramset_bases(root_scope);
+
         // Pass 2: now that every module name in the file is resolvable,
         // check for instantiation cycles and collect each module's
         // internal items (including resolving/diagnosing its
@@ -338,6 +359,10 @@ impl DefCollector<'_> {
         for &(item_tree, module_id, scope) in &modules {
             self.collect_module_items(item_tree, module_id, scope, root_scope);
         }
+        for &(item_tree, scope) in &paramsets {
+            self.collect_paramset_items(item_tree, scope);
+        }
+        self.check_paramset_assignment_targets(root_scope);
     }
 
     fn predeclare_module(
@@ -352,6 +377,102 @@ impl DefCollector<'_> {
         insert_module_builtin_scope(&mut self.map.scopes[scope].declarations);
         self.check_reserved_module_name(module);
         (module_id, scope)
+    }
+
+    fn collect_paramset_bases(&mut self, root_scope: LocalScopeId) {
+        for item in &*self.tree.top_level {
+            let RootItem::Paramset(id) = *item else { continue };
+            let paramset: &Paramset = &self.tree[id];
+            if self.map.resolve_local_item_in_scope::<ModuleId>(root_scope, &paramset.base).is_err()
+            {
+                self.map.diagnostics.push(DefDiagnostic::UnknownParamsetBase {
+                    ast_id: paramset.ast_id.into(),
+                    paramset: paramset.name.clone(),
+                    base: paramset.base.clone(),
+                });
+            }
+        }
+    }
+
+    fn check_paramset_assignment_targets(&mut self, root_scope: LocalScopeId) {
+        let ast_id_map = self.db.ast_id_map(self.root_file);
+        for item in &*self.tree.top_level {
+            let RootItem::Paramset(id) = *item else { continue };
+            let paramset = &self.tree[id];
+            let Ok(module) =
+                self.map.resolve_local_item_in_scope::<ModuleId>(root_scope, &paramset.base)
+            else {
+                // The header already has an invalid-base diagnostic.
+                continue;
+            };
+            let module_scope = module.lookup(self.db).scope.local_scope;
+
+            for item in &paramset.items {
+                let ParamsetItem::Assignment(id) = *item else { continue };
+                let assignment = &self.tree[id];
+                // Dot targets must be declared in the associated module, not
+                // found through its parent scope.
+                match self.map[module_scope].declarations.get(&assignment.name).copied() {
+                    Some(ScopeDefItem::ParamId(parameter))
+                        if self.tree[parameter.lookup(self.db).id].is_local =>
+                    {
+                        self.map.diagnostics.push(DefDiagnostic::ParamsetLocalparamTarget {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            module: paramset.base.clone(),
+                            target: assignment.name.clone(),
+                        });
+                    }
+                    Some(ScopeDefItem::ParamId(_)) => {}
+                    Some(ScopeDefItem::VarId(variable)) => {
+                        let var = &self.tree[variable.lookup(self.db).id];
+                        // Keep this in sync with ModuleInfo::collect's normal
+                        // output-variable rule in sim_back/src/module_info.rs.
+                        if ast_id_map.get_attr(var.ast_id.into(), "desc").is_none()
+                            && ast_id_map.get_attr(var.ast_id.into(), "units").is_none()
+                        {
+                            self.map.diagnostics.push(
+                                DefDiagnostic::ParamsetNonOutputVariableTarget {
+                                    ast_id: assignment.ast_id.into(),
+                                    paramset: paramset.name.clone(),
+                                    module: paramset.base.clone(),
+                                    target: assignment.name.clone(),
+                                },
+                            );
+                        }
+                    }
+                    Some(ScopeDefItem::ParamSysFun(_)) => {}
+                    // §3.4.7 defines aliasparam names as override aliases;
+                    // do not call them unknown. Paramset eligibility and the
+                    // aliased destination still need separate validation.
+                    Some(ScopeDefItem::AliasParamId(_)) => {}
+                    _ if assignment.name.is_sysfun() => {
+                        self.map.diagnostics.push(DefDiagnostic::UnknownParamsetSystemParameter {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            target: assignment.name.clone(),
+                        });
+                    }
+                    None => {
+                        self.map.diagnostics.push(DefDiagnostic::UnknownParamsetAssignmentTarget {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            module: paramset.base.clone(),
+                            target: assignment.name.clone(),
+                        });
+                    }
+                    Some(other) => {
+                        self.map.diagnostics.push(DefDiagnostic::InvalidParamsetAssignmentTarget {
+                            ast_id: assignment.ast_id.into(),
+                            paramset: paramset.name.clone(),
+                            module: paramset.base.clone(),
+                            target: assignment.name.clone(),
+                            kind: other.item_kind(),
+                        });
+                    }
+                }
+            }
+        }
     }
 
     /// Warns (via the `reserved_module_name` lint, off by default, enabled
@@ -481,6 +602,20 @@ impl DefCollector<'_> {
                     let first_for_unit = seen_instantiations.insert((inst.ast_id, inst.unit_idx));
                     self.collect_instantiation(id, scope, root_scope, first_for_unit);
                 }
+            }
+        }
+    }
+
+    fn collect_paramset_items(&mut self, item_tree: ItemTreeId<Paramset>, scope: LocalScopeId) {
+        for item in &self.tree[item_tree].items {
+            match *item {
+                ParamsetItem::Parameter(id) => {
+                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                }
+                ParamsetItem::AliasParameter(id) => {
+                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                }
+                ParamsetItem::Assignment(_) => (),
             }
         }
     }

@@ -6,7 +6,7 @@ use basedb::{AstIdMap, BaseDB, ErasedAstId, FileId};
 use stdx::{impl_display, pretty};
 use syntax::name::Name;
 use syntax::sourcemap::{FileSpan, SourceMap};
-use syntax::{Parse, SourceFile};
+use syntax::{ast, AstNode, Parse, SourceFile};
 
 use super::{ResolvedPath, ScopeDefItem};
 use crate::db::HirDefDB;
@@ -57,6 +57,53 @@ pub enum DefDiagnostic {
     UnknownInstantiatedModule {
         ast_id: ErasedAstId,
         module: Name,
+    },
+    /// A paramset header references a base that does not name a module.
+    UnknownParamsetBase {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        base: Name,
+    },
+    /// A paramset dot assignment targets a localparam in its base module.
+    /// VAMS-2023 §3.4.5 disallows overriding localparams via defparam or
+    /// instance parameter assignments, but does not explicitly mention paramset
+    /// assignments. Treating paramset assignments as overrides too is our
+    /// interpretation, not an explicit paramset-specific LRM prohibition.
+    ParamsetLocalparamTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+    },
+    /// A paramset dot assignment targets an ordinary module variable, not
+    /// an output variable (which requires a `desc` or `units` attribute).
+    ParamsetNonOutputVariableTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+    },
+    /// A `$`-prefixed paramset dot target is not one of the six module system
+    /// parameters.
+    UnknownParamsetSystemParameter {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        target: Name,
+    },
+    /// A paramset dot target has no declaration in the associated module.
+    UnknownParamsetAssignmentTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+    },
+    /// A paramset dot target names a declaration that cannot be assigned.
+    InvalidParamsetAssignmentTarget {
+        ast_id: ErasedAstId,
+        paramset: Name,
+        module: Name,
+        target: Name,
+        kind: &'static str,
     },
     /// An instantiation's port-connection list has a different length than
     /// the instantiated module's port list (only checked for a fully
@@ -164,6 +211,128 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         message: format!("no module named '{module}' was found in this file"),
                     }],
                 )
+            }
+            DefDiagnostic::UnknownParamsetBase { ast_id, paramset, base } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetDecl::cast(syntax)
+                    .and_then(|decl| decl.base())
+                    .map(|base| base.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!("paramset '{paramset}' has invalid module base '{base}'"))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{base}' does not name a module in this file"),
+                    }])
+            }
+            DefDiagnostic::ParamsetLocalparamTarget { ast_id, paramset, module, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to localparam '{target}' of module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "module localparams cannot be assigned through a paramset"
+                            .to_owned(),
+                    }])
+            }
+            DefDiagnostic::ParamsetNonOutputVariableTarget { ast_id, paramset, module, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to non-output variable '{target}' of module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "only module output variables can be assigned through a paramset"
+                            .to_owned(),
+                    }])
+            }
+            DefDiagnostic::UnknownParamsetSystemParameter { ast_id, paramset, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' has invalid system-parameter target '{target}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!(
+                            "'{target}' is not one of the six module system parameters"
+                        ),
+                    }])
+            }
+            DefDiagnostic::UnknownParamsetAssignmentTarget { ast_id, paramset, module, target } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' has unknown assignment target '{target}' in module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("module '{module}' does not declare '{target}'"),
+                    }])
+            }
+            DefDiagnostic::InvalidParamsetAssignmentTarget {
+                ast_id,
+                paramset,
+                module,
+                target,
+                kind,
+            } => {
+                let syntax =
+                    self.ast_id_map.get_syntax(*ast_id).to_node(self.parse.tree().syntax());
+                let range = ast::ParamsetAssign::cast(syntax)
+                    .and_then(|assign| assign.name())
+                    .map(|name| name.syntax().text_range())
+                    .unwrap_or_else(|| self.ast_id_map.get_syntax(*ast_id).range());
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "paramset '{paramset}' cannot assign to {kind} '{target}' of module '{module}'"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{target}' is a {kind}, not an assignable target"),
+                    }])
             }
             DefDiagnostic::InstancePortCountMismatch {
                 ast_id,

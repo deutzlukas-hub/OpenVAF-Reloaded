@@ -1,0 +1,9 @@
+paramset ps resistor;
+    .r = 2;
+    .fixed = 3;
+endparamset
+
+module resistor;
+    parameter real r = 1;
+    localparam real fixed = 1;
+endmodule

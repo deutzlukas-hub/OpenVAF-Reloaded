@@ -1,0 +1,9 @@
+module base;
+    parameter real r = 1;
+endmodule
+
+paramset ps base;
+    parameter real width = 2;
+    aliasparam missing_alias = missing;
+    aliasparam module_alias = base;
+endparamset

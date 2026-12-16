@@ -25,7 +25,7 @@ use crate::builtin::{
     LIMIT_BUILTIN_FUNCTION, LIMIT_USER_FUNCTION, NATURE_ACCESS_BRANCH, NATURE_ACCESS_NODES,
     NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW,
 };
-use crate::db::{Alias, HirTyDB};
+use crate::db::{resolve_paramset_assignment_target, Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_real_fmt_spec;
 use crate::lower::{BranchTy, DisciplineAccess};
@@ -111,6 +111,38 @@ impl InferenceResult {
                     .infere_expr(body.entry_stmts[0], db.param_exprs(param).default)
                     .and_then(|ty| ty.to_value()),
             },
+            DefWithBodyId::ParamsetAssignId(id) => {
+                match resolve_paramset_assignment_target(db, id) {
+                    Some(ScopeDefItem::ParamId(parameter))
+                        if !db.param_data(parameter).is_local =>
+                    {
+                        Some(db.param_ty(parameter))
+                    }
+                    Some(ScopeDefItem::AliasParamId(alias)) => match db.resolve_alias(alias) {
+                        Some(Alias::Param(parameter)) if !db.param_data(parameter).is_local => {
+                            Some(db.param_ty(parameter))
+                        }
+                        Some(Alias::ParamSysFun(_)) => Some(Type::Real),
+                        _ => None,
+                    },
+                    Some(ScopeDefItem::ParamSysFun(_)) => Some(Type::Real),
+                    Some(ScopeDefItem::VarId(variable)) => {
+                        let loc = variable.lookup(db.upcast());
+                        let ast_id_map = db.ast_id_map(loc.scope.root_file);
+                        let ast_id = loc.ast_id(db.upcast()).into();
+                        // Only module output variables are valid dot-assignment targets;
+                        // keep this in sync with paramset target validation.
+                        if ast_id_map.get_attr(ast_id, "desc").is_some()
+                            || ast_id_map.get_attr(ast_id, "units").is_some()
+                        {
+                            Some(db.var_data(variable).ty.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            }
             DefWithBodyId::VarId(var) => Some(match db.var_data(var).ty.clone() {
                 // An array variable's desugared default is a scalar placeholder; check
                 // it against the element type rather than the array type.
@@ -431,6 +463,7 @@ impl Ctx<'_> {
                 match self.resolve_path(stmt, expr, path)? {
                     ScopeDefItem::BlockId(_)
                     | ScopeDefItem::ModuleId(_)
+                    | ScopeDefItem::ParamsetId(_)
                     | ScopeDefItem::InstantiationId(_) => Ty::Scope,
                     ScopeDefItem::NatureId(nature) => Ty::Nature(nature),
                     ScopeDefItem::DisciplineId(discipline) => Ty::Discipline(discipline),

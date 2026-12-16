@@ -1,0 +1,6 @@
+error: paramset 'ps' cannot assign to localparam 'fixed' of module 'resistor'
+  --> /paramset_assignment_targets.va:3:6
+  |
+3 |     .fixed = 3;
+  |      ^^^^^ module localparams cannot be assigned through a paramset
+

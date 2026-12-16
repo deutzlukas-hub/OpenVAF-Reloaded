@@ -1,0 +1,18 @@
+error: 'missing' was not found in the current scope
+  --> /paramset_parameter_references.va:9:38
+  |
+9 |     parameter real missing_default = missing;
+  |                                      ^^^^^^^ not found
+
+error: 'missing_bound' was not found in the current scope
+   --> /paramset_parameter_references.va:10:40
+   |
+10 |     parameter real bad_bound = 1 from [missing_bound:inf);
+   |                                        ^^^^^^^^^^^^^ not found
+
+error: 'missing_local_name' was not found in the current scope
+   --> /paramset_parameter_references.va:11:37
+   |
+11 |     localparam real missing_local = missing_local_name;
+   |                                     ^^^^^^^^^^^^^^^^^^ not found
+

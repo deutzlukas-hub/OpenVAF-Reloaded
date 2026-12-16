@@ -1,0 +1,18 @@
+error: paramset 'ps' cannot assign to non-output variable 'internal' of module 'base'
+   --> /paramset_output_value_types.va:13:6
+   |
+13 |     .internal = "not an output";
+   |      ^^^^^^^^ only module output variables can be assigned through a paramset
+
+error: type mismatch: expected real value but found string literal
+   --> /paramset_output_value_types.va:11:17
+   |
+11 |     .bad_real = "wrong real";
+   |                 ^^^^^^^^^^^^ expected real value
+
+error: type mismatch: expected integer value but found string literal
+   --> /paramset_output_value_types.va:12:20
+   |
+12 |     .bad_integer = "wrong integer";
+   |                    ^^^^^^^^^^^^^^^ expected integer value
+

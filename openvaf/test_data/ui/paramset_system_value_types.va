@@ -1,0 +1,10 @@
+module base;
+    aliasparam scale = $mfactor;
+endmodule
+
+paramset ps base;
+    .$mfactor = 2;
+    .$xposition = "wrong position";
+    .scale = "wrong scale";
+    .$temperature = "not a module parameter";
+endparamset

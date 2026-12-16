@@ -1,0 +1,26 @@
+paramset ps first;
+    .r = 1;
+    .alias_r = 2;
+    .only_second = 3;
+    .hit = 4;
+    .second = 5;
+endparamset
+
+paramset ps_other second;
+    .only_second = 6;
+endparamset
+
+paramset broken nowhere;
+    .also_missing = 7;
+endparamset
+
+module first;
+    parameter real r = 0;
+    parameter real alt = 0;
+    aliasparam alias_r = alt;
+    event hit;
+endmodule
+
+module second;
+    parameter real only_second = 0;
+endmodule
