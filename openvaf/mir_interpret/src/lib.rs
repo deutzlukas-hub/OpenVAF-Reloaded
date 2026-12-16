@@ -143,7 +143,7 @@ impl<'a> Interpreter<'a> {
             mir::Opcode::Bnot => (!args(0).bool()).into(),
             mir::Opcode::Fneg => (-args(0).f64()).into(),
             mir::Opcode::Ineg => (-args(0).i32()).into(),
-            mir::Opcode::FIcast => (args(0).f64() as i32).into(),
+            mir::Opcode::FIcast => (args(0).f64().round() as i32).into(),
             // `$rtoi`: truncate toward zero. Distinct MIR opcode from the rounding
             // language cast so the interpreter cannot accidentally share paths later.
             mir::Opcode::FItrunc => (args(0).f64() as i32).into(),
@@ -216,5 +216,32 @@ impl<'a> Interpreter<'a> {
             mir::Opcode::Call | mir::Opcode::Phi | Opcode::Exit => return,
         };
         self.state.vals[res] = val;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mir::builder::InstBuilder;
+    use mir::cursor::{Cursor, FuncCursor};
+
+    use super::*;
+
+    #[test]
+    fn language_cast_rounds_but_rtoi_truncates() {
+        for (input, rounded, truncated) in
+            [(2.6, 3, 2), (-2.6, -3, -2), (2.5, 3, 2), (-2.5, -3, -2), (2.4, 2, 2), (-2.4, -2, -2)]
+        {
+            let mut func = Function::default();
+            let block = func.layout.append_new_block();
+            let input_val = func.dfg.fconst(input.into());
+            let mut cursor = FuncCursor::new(&mut func).at_bottom(block);
+            let cast = cursor.ins().ficast(input_val);
+            let trunc = cursor.ins().fitrunc(input_val);
+            cursor.ins().exit();
+            let mut interpreter = Interpreter::test(&func);
+            interpreter.run();
+            assert_eq!(interpreter.state.read::<i32>(cast), rounded, "{input}");
+            assert_eq!(interpreter.state.read::<i32>(trunc), truncated, "{input}");
+        }
     }
 }
