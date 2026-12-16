@@ -24,7 +24,7 @@ use linker::link;
 pub use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::LLVMBackend;
 pub use paths::AbsPathBuf;
-use sim_back::{collect_modules, print_intern, print_module};
+use sim_back::{collect_modules, collect_paramsets, print_intern, print_module, DeviceInfo};
 pub use target::host_triple;
 pub use target::spec::{get_target_names, Target};
 use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
@@ -197,6 +197,25 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
     } else {
         return Ok(CompilationTermination::FatalDiagnostic);
     };
+    let paramsets =
+        if let Some(paramsets) = collect_paramsets(&db, &modules, &mut ConsoleSink::new(&db)) {
+            paramsets
+        } else {
+            return Ok(CompilationTermination::FatalDiagnostic);
+        };
+    // Paramset bases supply behavior internally, not separate exported devices.
+    let mut devices: Vec<_> = modules
+        .iter()
+        .filter(|module| !paramsets.iter().any(|paramset| paramset.base_module == module.module))
+        .map(DeviceInfo::Module)
+        .collect();
+    devices.extend(paramsets.iter().map(|paramset| {
+        let base = modules
+            .iter()
+            .find(|base| base.module == paramset.base_module)
+            .expect("paramset base module was collected");
+        DeviceInfo::Paramset(paramset, base)
+    }));
 
     let back = LLVMBackend::new(&opts.codegen_opts, &opts.target, opts.target_cpu.clone(), &[]);
     if opts.dry_run {
@@ -205,7 +224,7 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
     // HIR lowering into MIR happens here
     let (paths, compiled_modules, literals) = osdi::compile(
         &db,
-        &modules,
+        &devices,
         &lib_file,
         &opts.target,
         &back,
@@ -256,19 +275,21 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
         }
         println!("");
 
-        for (module, cmodule) in modules.iter().zip(compiled_modules.iter()) {
-            print_module("  ", &db, &module, &cmodule.dae_system, &cmodule.init);
+        for cmodule in &compiled_modules {
+            let name = cmodule.info.name(&db);
+            println!("Device: {name}");
+            print_module("  ", &db, cmodule.info.module_info(), &cmodule.dae_system, &cmodule.init);
             println!("");
 
-            println!("Model setup HIR interner of {}", module.module.name(&db));
+            println!("Model setup HIR interner of {name}");
             print_intern("  ", &db, &cmodule.model_param_intern);
             println!("");
 
-            println!("Instance setup HIR interner of {}", module.module.name(&db));
+            println!("Instance setup HIR interner of {name}");
             print_intern("  ", &db, &cmodule.init.intern);
             println!("");
 
-            println!("Evaluation HIR interner of {}", module.module.name(&db));
+            println!("Evaluation HIR interner of {name}");
             print_intern("  ", &db, &cmodule.intern);
             println!("");
         }
