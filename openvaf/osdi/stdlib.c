@@ -142,6 +142,21 @@ void push_invalid_param_err(void **dst, uint32_t *len, uint32_t *cap,
   push_error((OsdiInitError **)dst, len, cap, err);
 }
 
+// OSDI bounds-error entries require a public parameter ID, which hidden
+// parameters do not have. Report through the fatal flag and log instead;
+// this failure is not counted in OsdiInitInfo.num_errors.
+void invalid_hidden_param_err(void *handle, uint32_t *flags, const char *message) {
+  *flags |= EVAL_RET_FLAG_FATAL;
+  size_t len = strlen(message) + 1;
+  char *msg = malloc(len);
+  if (msg == NULL) {
+    osdi_log(handle, (char *)message, LOG_LVL_FATAL | LOG_FMT_ERR);
+  } else {
+    memcpy(msg, message, len);
+    osdi_log(handle, msg, LOG_LVL_FATAL);
+  }
+}
+
 void bound_step(double *dst, double val) { *dst = val; }
 
 #define FMT_OFF 6

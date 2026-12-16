@@ -171,10 +171,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 let val = unsafe {
                     match *kind {
                         ParamKind::Param(param) => {
-                            return inst_data
-                                .param_loc(cx, OsdiInstanceParam::User(param), instance)
-                                .unwrap_or_else(|| model_data.param_loc(cx, param, model).unwrap())
-                                .into()
+                            if let Some(constant) = module.hidden_param_constants.get(&param) {
+                                return cx.const_val(constant).into();
+                            }
+                            return self.param_loc(param, instance, model).into();
                         }
                         ParamKind::Voltage { hi, lo } => {
                             let hi = get_prev_solve(SimUnknownKind::KirchoffLaw(hi));

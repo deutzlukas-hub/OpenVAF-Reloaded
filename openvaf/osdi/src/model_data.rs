@@ -18,6 +18,7 @@ pub struct OsdiModelData<'ll> {
     pub param_given: &'ll llvm_sys::LLVMType,
     pub params: IndexMap<Parameter, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
     pub ty: &'ll llvm_sys::LLVMType,
+    pub hidden_params: IndexMap<Parameter, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
 }
 
 impl<'ll> OsdiModelData<'ll> {
@@ -39,15 +40,25 @@ impl<'ll> OsdiModelData<'ll> {
 
         let param_given = bitfield::arr_ty((inst_params.len() + params.len()) as u32, cx);
 
+        let hidden_params: IndexMap<_, _, BuildHasherDefault<FxHasher>> = cgunit
+            .info
+            .hidden_params()
+            .iter()
+            .filter(|hidden| !hidden.is_instance)
+            .filter(|hidden| !cgunit.hidden_param_constants.contains_key(&hidden.param))
+            .map(|hidden| (hidden.param, lltype(&hidden.param.ty(db), cx)))
+            .collect();
+
         let mut fields: Vec<_> = vec![param_given];
         fields.extend(params.values().copied());
         fields.extend(inst_params.values());
+        fields.extend(hidden_params.values().copied());
 
         let name = &cgunit.sym;
         let name = format!("osdi_model_data_{name}");
         let ty = cx.ty_struct(&name, &fields);
 
-        OsdiModelData { param_given, params, ty }
+        OsdiModelData { param_given, params, ty, hidden_params }
     }
 
     pub fn param_elem(&self, param: Parameter) -> Option<u32> {
@@ -78,6 +89,26 @@ impl<'ll> OsdiModelData<'ll> {
         Some(res)
     }
 
+    pub fn hidden_param_elem(&self, inst_data: &OsdiInstanceData<'ll>, pos: u32) -> u32 {
+        NUM_CONST_FIELDS + self.params.len() as u32 + inst_data.params.len() as u32 + pos
+    }
+
+    pub fn hidden_param_loc(
+        &self,
+        inst_data: &OsdiInstanceData<'ll>,
+        cx: &CodegenCx<'_, 'll>,
+        param: Parameter,
+        ptr: &'ll llvm_sys::LLVMValue,
+    ) -> Option<MemLoc<'ll>> {
+        let (pos, _, &ty) = self.hidden_params.get_full(&param)?;
+        Some(MemLoc::struct_gep(
+            ptr,
+            self.ty,
+            ty,
+            self.hidden_param_elem(inst_data, pos as u32),
+            cx,
+        ))
+    }
     pub unsafe fn param_ptr(
         &self,
         param: Parameter,
