@@ -62,11 +62,16 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let mut found: Vec<String> =
-            Context::detect_hidden_state(&db, &mut literals, &DeviceInfo::Module(module))
-                .into_iter()
-                .map(|var| var.name(&db).to_string())
-                .collect();
+        let mut found: Vec<String> = Context::detect_hidden_state(
+            &db,
+            &mut literals,
+            &DeviceInfo::Module(module),
+            &Default::default(),
+            &Default::default(),
+        )
+        .into_iter()
+        .map(|var| var.name(&db).to_string())
+        .collect();
         found.sort();
         for var in &found {
             assert!(

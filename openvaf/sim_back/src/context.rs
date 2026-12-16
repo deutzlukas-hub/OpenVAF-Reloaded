@@ -1,11 +1,11 @@
 use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
-use hir::{CompilationDB, Variable};
+use hir::{CompilationDB, Parameter, Variable};
 use hir_lower::{HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKind, PlaceKind};
 use lasso::Rodeo;
 use mir::{
-    strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData,
-    Value,
+    strip_optbarrier, Block, Const, ControlFlowGraph, DominatorTree, Function, Inst,
+    InstructionData, Value,
 };
 use mir_opt::{
     aggressive_dead_code_elimination, aggressive_dead_code_elimination_with_param_edges,
@@ -123,6 +123,8 @@ impl<'a> Context<'a> {
         db: &CompilationDB,
         literals: &mut Rodeo,
         device: &DeviceInfo,
+        param_constants: &AHashMap<Parameter, Const>,
+        hidden_given: &AHashMap<Parameter, bool>,
     ) -> Vec<Variable> {
         let module = device.module_info();
         let is_real_output = |kind: PlaceKind| match kind {
@@ -164,6 +166,8 @@ impl<'a> Context<'a> {
             let init = intern.insert_init_state(db, &mut func, literals, module.module, |var| {
                 constant.contains(&var)
             });
+            intern.substitute_param_constants(&mut func, param_constants);
+            intern.substitute_param_given(&mut func, hidden_given);
 
             // Simplify with the final and the initial values of all variables kept alive
             let mut output_values = BitSet::new_empty(func.dfg.num_values() + 1);

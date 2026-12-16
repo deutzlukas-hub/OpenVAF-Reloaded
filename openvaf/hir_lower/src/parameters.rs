@@ -56,7 +56,7 @@ impl HirInterner {
         build_min_max: bool,
         build_stores: bool,
         params: &[Parameter],
-        hidden: &[(Parameter, Option<ParamsetAssignment>)],
+        hidden_params: &[(Parameter, Option<ParamsetAssignment>)],
     ) {
         let mut default_vals = if build_stores { vec![GRAVESTONE; params.len()] } else { vec![] };
 
@@ -71,7 +71,7 @@ impl HirInterner {
 
         for (i, param) in params.iter().copied().enumerate() {
             let mut param_val = ctx.use_param(ParamKind::Param(param));
-            let hidden_info = hidden.iter().find(|(target, _)| *target == param);
+            let hidden_info = hidden_params.iter().find(|(target, _)| *target == param);
             let param_given = if hidden_info.is_some() {
                 FALSE
             } else {

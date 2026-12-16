@@ -10,7 +10,7 @@ use hir::{
 use indexmap::IndexMap;
 use lasso::Rodeo;
 use mir::builder::InstBuilder;
-use mir::{DataFlowGraph, FuncRef, Function, Inst, KnownDerivatives, Param, Unknown, Value};
+use mir::{Const, DataFlowGraph, FuncRef, Function, Inst, KnownDerivatives, Param, Unknown, Value};
 use mir_build::{FunctionBuilder, FunctionBuilderContext, RetBuilder};
 use rustc_hash::FxHasher;
 use stdx::packed_option::PackedOption;
@@ -370,6 +370,7 @@ impl Default for HirInterner {
 }
 
 impl HirInterner {
+
     fn contains_ddx(
         ddx_calls: &mut AHashMap<FuncRef, (HybridBitSet<Unknown>, HybridBitSet<Unknown>)>,
         func: &Function,
@@ -531,6 +532,34 @@ impl HirInterner {
                 Some((param, kind, *val))
             }
         })
+    }
+    /// Replace parameter reads with proven constants
+    pub fn substitute_param_constants(
+        &self,
+        func: &mut Function,
+        constants: &AHashMap<Parameter, Const>,
+    ) {
+        for (kind, &value) in self.params.iter() {
+            if let ParamKind::Param(param) = kind {
+                if let Some(&constant) = constants.get(param) {
+                    let constant = func.dfg.values.make_const(constant);
+                    func.dfg.replace_uses(value, constant);
+                }
+            }
+        }
+    }
+
+    /// Replace source-level given queries with known results. This does not
+    /// change the input mapping or the branch selecting parameter initializers.
+    pub fn substitute_param_given(&self, func: &mut Function, given: &AHashMap<Parameter, bool>) {
+        for (kind, &value) in self.params.iter() {
+            if let ParamKind::ParamGiven { param } = kind {
+                if let Some(&given) = given.get(param) {
+                    let constant = func.dfg.values.make_const(Const::Bool(given));
+                    func.dfg.replace_uses(value, constant);
+                }
+            }
+        }
     }
 }
 

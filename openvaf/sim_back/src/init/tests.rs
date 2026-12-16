@@ -114,8 +114,13 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let hidden_state =
-            Context::detect_hidden_state(&db, &mut literals, &DeviceInfo::Module(module));
+        let hidden_state = Context::detect_hidden_state(
+            &db,
+            &mut literals,
+            &DeviceInfo::Module(module),
+            &Default::default(),
+            &Default::default(),
+        );
         let mut cx =
             Context::new(&db, &mut literals, DeviceInfo::Module(module), &hidden_state, false);
         let init = build_init(&mut cx);
