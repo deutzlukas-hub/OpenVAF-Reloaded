@@ -13,7 +13,7 @@ use super::{
     Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
     Event, Function, FunctionArg, FunctionItem, Instantiation, ItemTree, ItemTreeDiagnostic,
     ItemTreeId, Module, ModuleItem, Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param,
-    Port, RootItem, Var,
+    Paramset, ParamsetAssign, ParamsetItem, Port, RootItem, Var,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -80,10 +80,10 @@ impl Ctx {
             ast::Item::DisciplineDecl(discipline) => self.lower_discipline(discipline)?.into(),
             ast::Item::NatureDecl(nature) => self.lower_nature(nature)?.into(),
             ast::Item::ModuleDecl(module) => self.lower_module(module)?.into(),
+            ast::Item::ParamsetDecl(paramset) => self.lower_paramset(paramset)?.into(),
         };
         Some(item)
     }
-
     fn lower_discipline(&mut self, decl: ast::DisciplineDecl) -> Option<ItemTreeId<Discipline>> {
         use kw::raw as kw;
         let name = decl.name()?.as_name();
@@ -981,6 +981,32 @@ impl Ctx {
             let param = self.tree.data.alias_parameters.push_and_get_key(param);
             dst.push(param.into())
         }
+    }
+
+    fn lower_paramset(&mut self, decl: ast::ParamsetDecl) -> Option<ItemTreeId<Paramset>> {
+        let ast_id = self.source_ast_id_map.ast_id(&decl);
+        let name = decl.name()?.as_name();
+        let base = decl.base()?.as_name();
+        let mut items = Vec::new();
+        for item in decl.syntax().children() {
+            match_ast! {
+                match item {
+                    ast::ParamDecl(param) => self.lower_param(param, &mut items),
+                    ast::AliasParam(alias) => self.lower_alias_param(alias, &mut items),
+                    ast::ParamsetAssign(assign) => self.lower_paramset_assign(assign, &mut items),
+                    _ => (),
+                }
+            }
+        }
+        Some(self.tree.data.paramsets.push_and_get_key(Paramset { name, base, items, ast_id }))
+    }
+
+    fn lower_paramset_assign(&mut self, decl: ast::ParamsetAssign, dst: &mut Vec<ParamsetItem>) {
+        let Some(name) = decl.name() else { return };
+        let assign =
+            ParamsetAssign { name: name.as_name(), ast_id: self.source_ast_id_map.ast_id(&decl) };
+        let id = self.tree.data.paramset_assignments.push_and_get_key(assign);
+        dst.push(id.into());
     }
 }
 

@@ -305,6 +305,8 @@ impl DefCollector<'_> {
                     let (module_id, scope) = self.predeclare_module(module, root_scope);
                     modules.push((module, module_id, scope));
                 }
+                // Header only; paramset name resolution is not implemented yet.
+                RootItem::Paramset(_) => {}
                 RootItem::Nature(nature) => {
                     let id = NatureLoc { root_file: self.root_file, id: nature }.intern(self.db);
                     self.insert_decl(root_scope, self.tree[nature].name.clone(), id);

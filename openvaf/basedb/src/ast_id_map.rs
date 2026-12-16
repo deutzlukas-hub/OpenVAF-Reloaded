@@ -94,6 +94,7 @@ pub(crate) fn has_id_map_entry(kind: SyntaxKind) -> bool {
         ast::Item::can_cast(kind)
             || ast::BlockStmt::can_cast(kind)
             || ast::Param::can_cast(kind)
+            || ast::ParamsetAssign::can_cast(kind)
             || ast::Var::can_cast(kind)
             || ast::FunctionArg::can_cast(kind)
             || ast::NatureAttr::can_cast(kind)

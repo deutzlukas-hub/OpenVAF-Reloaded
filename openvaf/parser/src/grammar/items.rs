@@ -1,11 +1,13 @@
 use super::*;
 use crate::grammar::paths::path;
 mod module;
+mod paramset;
 pub(super) use module::module;
-use module::MODULE_ITEM_OR_ATTR_RECOVERY;
+pub(super) use module::MODULE_ITEM_OR_ATTR_RECOVERY;
+pub(super) use paramset::paramset;
 
 pub(super) const ITEM_RECOVERY_SET: TokenSet =
-    TokenSet::new(&[DISCIPLINE_KW, NATURE_KW, MODULE_KW, EOF]);
+    TokenSet::new(&[DISCIPLINE_KW, NATURE_KW, MODULE_KW, PARAMSET_KW, EOF]);
 
 const DISCIPLINE_RECOVERY_SET: TokenSet =
     ITEM_RECOVERY_SET.union(TokenSet::unique(ENDDISCIPLINE_KW));
@@ -107,30 +109,30 @@ fn var(p: &mut Parser) -> bool {
     true
 }
 
-pub(super) fn parameter_decl(p: &mut Parser, m: Marker) {
+pub(super) fn parameter_decl(p: &mut Parser, m: Marker, recovery: TokenSet) {
     p.bump_any();
     eat_ty(p);
-    decl_list(p, T![;], parameter, MODULE_ITEM_OR_ATTR_RECOVERY);
+    let param_recovery = recovery.union(TokenSet::new(&[T![,], T![;]]));
+    decl_list(p, T![;], |p| parameter(p, param_recovery), recovery);
     p.eat(T![;]);
     m.complete(p, PARAM_DECL);
 }
 
-const PARAM_RECOVER: TokenSet = MODULE_ITEM_OR_ATTR_RECOVERY.union(TokenSet::new(&[T![,], T![;]]));
-fn parameter(p: &mut Parser) -> bool {
+fn parameter(p: &mut Parser, recovery: TokenSet) -> bool {
     let m = p.start();
     name_r(p, TokenSet::new(&[T![,], T![;]]));
     p.expect(T![=]);
     expr(p);
-    while !p.at_ts(PARAM_RECOVER) {
-        constraint(p)
+    while !p.at_ts(recovery) {
+        constraint(p, recovery)
     }
     m.complete(p, PARAM);
     true
 }
 
-fn constraint(p: &mut Parser) {
+fn constraint(p: &mut Parser, recovery: TokenSet) {
     let m = p.start();
-    if !p.expect_ts_r(TokenSet::new(&[FROM_KW, EXCLUDE_KW]), PARAM_RECOVER) {
+    if !p.expect_ts_r(TokenSet::new(&[FROM_KW, EXCLUDE_KW]), recovery) {
         m.abandon(p);
         return;
     }

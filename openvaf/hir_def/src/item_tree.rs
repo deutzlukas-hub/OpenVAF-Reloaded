@@ -105,6 +105,7 @@ impl ItemTree {
     fn shrink_to_fit(&mut self) {
         let ItemTreeData {
             modules,
+            paramsets,
             disciplines,
             natures,
             nature_attrs,
@@ -118,8 +119,10 @@ impl ItemTree {
             functions,
             instantiations,
             events,
+            paramset_assignments,
         } = &mut self.data;
         modules.shrink_to_fit();
+        paramsets.shrink_to_fit();
         disciplines.shrink_to_fit();
         natures.shrink_to_fit();
         variables.shrink_to_fit();
@@ -134,6 +137,7 @@ impl ItemTree {
         events.shrink_to_fit();
         nature_attrs.shrink_to_fit();
         discipline_attrs.shrink_to_fit();
+        paramset_assignments.shrink_to_fit();
     }
 
     pub fn block_scope(&self, block: AstId<BlockStmt>) -> &Block {
@@ -144,6 +148,7 @@ impl ItemTree {
 #[derive(Default, Debug, Eq, PartialEq)]
 pub struct ItemTreeData {
     pub modules: Arena<Module>,
+    pub paramsets: Arena<Paramset>,
     pub disciplines: Arena<Discipline>,
     pub natures: Arena<Nature>,
     pub nature_attrs: Arena<NatureAttr>,
@@ -158,6 +163,7 @@ pub struct ItemTreeData {
     pub functions: Arena<Function>,
     pub instantiations: Arena<Instantiation>,
     pub events: Arena<Event>,
+    pub paramset_assignments: Arena<ParamsetAssign>,
 }
 
 /// Trait implemented by all item nodes in the item tree.
@@ -183,12 +189,14 @@ pub type ItemTreeId<N> = Idx<N>;
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum RootItem {
     Module(ItemTreeId<Module>),
+    Paramset(ItemTreeId<Paramset>),
     Nature(ItemTreeId<Nature>),
     Discipline(ItemTreeId<Discipline>),
 }
 
 impl_from_typed! (
     Module(ItemTreeId<Module>),
+    Paramset(ItemTreeId<Paramset>),
     Nature(ItemTreeId<Nature>),
     Discipline(ItemTreeId<Discipline>) for RootItem
 );
@@ -267,6 +275,7 @@ macro_rules! item_tree_nodes {
 
 item_tree_nodes! {
     Module in modules -> ast::ModuleDecl,
+    Paramset in paramsets -> ast::ParamsetDecl,
     Discipline in disciplines -> ast::DisciplineDecl,
     Nature in natures -> ast::NatureDecl,
 
@@ -301,6 +310,14 @@ pub struct Module {
     /// distinguishable in diagnostics/debugging, even though `BusDecl`
     /// itself is reused verbatim — see `Enhancement-4.md` §3.
     pub var_arrays: Vec<BusDecl>,
+}
+
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct Paramset {
+    pub name: Name,
+    pub base: Name,
+    pub items: Vec<ParamsetItem>,
+    pub ast_id: AstId<ast::ParamsetDecl>,
 }
 
 /// A vectored net/port declaration (e.g. `electrical [3:0] bus;`), or an
@@ -365,6 +382,33 @@ impl_from_typed! (
     Instantiation(ItemTreeId<Instantiation>),
     Event(ItemTreeId<Event>) for ModuleItem
 );
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub enum ParamsetItem {
+    Parameter(ItemTreeId<Param>),
+    AliasParameter(ItemTreeId<AliasParam>),
+    Assignment(ItemTreeId<ParamsetAssign>),
+}
+
+impl_from_typed! (
+    Parameter(ItemTreeId<Param>),
+    AliasParameter(ItemTreeId<AliasParam>),
+    Assignment(ItemTreeId<ParamsetAssign>) for ParamsetItem
+);
+
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct ParamsetAssign {
+    pub name: Name,
+    pub ast_id: AstId<ast::ParamsetAssign>,
+}
+
+impl Index<ItemTreeId<ParamsetAssign>> for ItemTree {
+    type Output = ParamsetAssign;
+
+    fn index(&self, id: ItemTreeId<ParamsetAssign>) -> &Self::Output {
+        &self.data.paramset_assignments[id]
+    }
+}
 
 /// A single instantiated unit of a sub-module (`Instantiation` AST item may
 /// declare several comma-separated instances, or expand into several via an
