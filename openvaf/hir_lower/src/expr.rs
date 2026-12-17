@@ -37,7 +37,25 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Expr::Read(Ref::ParamSysFun(param)) => {
                 self.ctx.use_param(ParamKind::ParamSysFun(param))
             }
-            Expr::Read(Ref::Parameter(param)) => self.ctx.use_param(ParamKind::Param(param)),
+            Expr::Read(Ref::Parameter(param)) => {
+                if self.body.out_of_module(expr) {
+                    self.ctx.intern.out_of_module.insert(param);
+                    // A future optimization could cache reads if the supplier guarantees
+                    // a stable value across all instances and setup invocations in scope.
+                    let default =
+                        self.ctx.lower_param_default(param.init(self.ctx.db).borrow(), param);
+                    self.ctx.call1(CallBackKind::ReadParameter(param), &[default])
+                } else if let Some(target) =
+                    self.target.filter(|p| self.ctx.intern.out_of_module.contains(p))
+                {
+                    // The consumer never initializes the supplier's localparams. Expand
+                    // their validated static defaults recursively, keeping the original
+                    // OOMR as the target so its dependencies need no bindings.
+                    self.ctx.lower_param_default(param.init(self.ctx.db).borrow(), target)
+                } else {
+                    self.ctx.use_param(ParamKind::Param(param))
+                }
+            }
             Expr::Read(Ref::FunctionReturn(fun)) => {
                 self.ctx.use_place(PlaceKind::FunctionReturn(fun))
             }

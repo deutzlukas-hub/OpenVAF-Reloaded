@@ -306,7 +306,7 @@ fn setup_preserves_base_declaration_order() {
             .params
             .iter()
             .map(|(param, _)| match *param {
-                ParamKind::Param(p) if p == scale => Data::from(7.0),
+                ParamKind::Param(param) if param == scale => Data::from(7.0),
                 ParamKind::ParamGiven { param } if param == scale => Data::from(true),
                 // Hidden inputs must be replaced by their initialized values,
                 // not read before setup. Poison them to catch an ordering bug.

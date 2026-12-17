@@ -291,6 +291,7 @@ pub fn general_callbacks<'ll>(
                 | CallBackKind::NoiseTable(_)
                 | CallBackKind::WhiteNoise { .. }
                 | CallBackKind::FlickerNoise { .. }
+                | CallBackKind::ReadParameter(_)
                 | CallBackKind::Random(_)
                 | CallBackKind::TimeDerivative => return None,
 

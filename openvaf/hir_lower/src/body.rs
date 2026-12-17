@@ -204,8 +204,8 @@ impl LoweringCtx<'_, '_> {
         BodyLoweringCtx::new(self, body, "").lower_expr(body.get_entry_expr(i))
     }
 
-    pub(crate) fn lower_param_default(&mut self, body: BodyRef, param: Parameter) -> Value {
-        BodyLoweringCtx { ctx: self, body, path: "", target: Some(param) }
+    pub(crate) fn lower_param_default(&mut self, body: BodyRef, target: Parameter) -> Value {
+        BodyLoweringCtx { target: Some(target), ..BodyLoweringCtx::new(self, body, "") }
             .lower_expr(body.get_entry_expr(0))
     }
 }

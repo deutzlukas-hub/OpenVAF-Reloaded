@@ -76,6 +76,7 @@ pub enum CallBackKind {
     Derivative(Param),
     NodeDerivative(Node),
     ParamInfo(ParamInfoKind, Parameter),
+    ReadParameter(Parameter),
     CollapseHint(Node, Option<Node>),
     LimDiscontinuity,
     Analysis,
@@ -121,6 +122,12 @@ impl CallBackKind {
                 params: 1,
                 returns: 1,
                 has_sideeffects: false,
+            },
+            CallBackKind::ReadParameter(param) => FunctionSignature {
+                name: format!("read_parameter({param:?})"),
+                params: 1, // Compiled fallback for an unbound getter.
+                returns: 1,
+                has_sideeffects: true,
             },
             CallBackKind::ParamInfo(kind, param) => FunctionSignature {
                 name: format!("set_{:?}({:?})", kind, param),

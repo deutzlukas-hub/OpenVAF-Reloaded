@@ -96,10 +96,7 @@ pub fn print_intern(pfx: &str, db: &CompilationDB, intern: &HirInterner) {
     intern.params.iter().for_each(|(p, val)| {
         print!("{pfx}  {:?}", p);
         match p {
-            ParamKind::Param(param) => {
-                println!("{pfx} .. {:?} -> {:?}", param.name(db), val);
-            }
-            ParamKind::ParamGiven { param } => {
+            ParamKind::Param(param) | ParamKind::ParamGiven { param } => {
                 println!("{pfx} .. {:?} -> {:?}", param.name(db), val);
             }
             ParamKind::Voltage { hi, lo } => {

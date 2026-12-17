@@ -74,6 +74,7 @@ pub fn stub_callbacks<'ll>(
                 | CallBackKind::StoreLimit(_)
                 | CallBackKind::LimDiscontinuity
                 | CallBackKind::CollapseHint(_, _)
+                | CallBackKind::ReadParameter(_)
                 | CallBackKind::Random(_)
                 | CallBackKind::SetRetFlag { .. } => return None,
                 CallBackKind::Analysis => {

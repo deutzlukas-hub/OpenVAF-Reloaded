@@ -8,7 +8,7 @@ use hir::{
     Branch, BranchWrite, CompilationDB, ExprId, Module, Node, ParamSysFun, Parameter, Type,
     Variable,
 };
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use lasso::Rodeo;
 use mir::builder::InstBuilder;
 use mir::{Const, DataFlowGraph, FuncRef, Function, Inst, KnownDerivatives, Param, Unknown, Value};
@@ -251,7 +251,7 @@ pub enum PlaceKind {
     },
     CollapseImplicitEquation(ImplicitEquation),
     IsVoltageSrc(BranchWrite),
-    /// A parameter during param initiliztion is mutable (write default in case its not given)
+    /// Initialized parameter value.
     Param(Parameter),
     /// A global sample saved only when its model-side draw is reached.
     GlobalRandomSample {
@@ -344,6 +344,8 @@ impl_debug_display! {
 /// information from the HIR. This allows the MIR to remain independent of the frontend/HIR
 #[derive(Debug, PartialEq, Clone)]
 pub struct HirInterner {
+    /// Foreign parameters read by this setup function, in first-use order.
+    pub out_of_module: IndexSet<Parameter>,
     pub outputs: IndexMap<PlaceKind, PackedOption<Value>, BuildHasherDefault<FxHasher>>,
     pub params: TiMap<Param, ParamKind, Value>,
     pub callbacks: TiSet<FuncRef, CallBackKind>,
@@ -367,6 +369,7 @@ pub type LiveParams<'a> = FilterMap<
 impl Default for HirInterner {
     fn default() -> Self {
         Self {
+            out_of_module: IndexSet::default(),
             outputs: IndexMap::with_hasher(BuildHasherDefault::<FxHasher>::default()),
             params: TiMap::default(),
             callbacks: TiSet::default(),
@@ -382,7 +385,6 @@ impl Default for HirInterner {
 }
 
 impl HirInterner {
-
     fn contains_ddx(
         ddx_calls: &mut AHashMap<FuncRef, (HybridBitSet<Unknown>, HybridBitSet<Unknown>)>,
         func: &Function,
@@ -553,6 +555,9 @@ impl HirInterner {
     ) {
         for (kind, &value) in self.params.iter() {
             if let ParamKind::Param(param) = kind {
+                if self.out_of_module.contains(param) {
+                    continue;
+                }
                 if let Some(&constant) = constants.get(param) {
                     let constant = func.dfg.values.make_const(constant);
                     func.dfg.replace_uses(value, constant);
@@ -566,6 +571,9 @@ impl HirInterner {
     pub fn substitute_param_given(&self, func: &mut Function, given: &AHashMap<Parameter, bool>) {
         for (kind, &value) in self.params.iter() {
             if let ParamKind::ParamGiven { param } = kind {
+                if self.out_of_module.contains(param) {
+                    continue;
+                }
                 if let Some(&given) = given.get(param) {
                     let constant = func.dfg.values.make_const(Const::Bool(given));
                     func.dfg.replace_uses(value, constant);
