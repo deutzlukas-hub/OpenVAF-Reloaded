@@ -478,10 +478,16 @@ impl OsdiModule<'_> {
             literals.get_or_intern(&param.group);
         }
 
-        for hidden in self.info.hidden_params() {
+        for param in self
+            .info
+            .hidden_params()
+            .iter()
+            .map(|hidden| hidden.param)
+            .chain(self.oomr_exports.iter().copied())
+        {
             literals.get_or_intern(setup::hidden_param_bounds_message(
                 &self.info.name(db),
-                &hidden.param.name(db),
+                &param.name(db),
             ));
         }
 

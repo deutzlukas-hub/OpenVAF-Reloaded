@@ -21,6 +21,8 @@ pub struct OsdiModelData<'ll> {
     pub ty: &'ll llvm_sys::LLVMType,
     pub hidden_params: IndexMap<Parameter, &'ll llvm_sys::LLVMType, BuildHasherDefault<FxHasher>>,
     pub global_samples: IndexMap<(Parameter, ExprId), u32, BuildHasherDefault<FxHasher>>,
+    oomr_offset: u32,
+    binding_ty: Option<&'ll llvm_sys::LLVMType>,
 }
 
 impl<'ll> OsdiModelData<'ll> {
@@ -33,7 +35,9 @@ impl<'ll> OsdiModelData<'ll> {
         let inst_params = &inst_data.params;
         let mut params = IndexMap::with_hasher(BuildHasherDefault::<FxHasher>::default());
         params.extend(cgunit.info.params().keys().filter_map(|param| {
-            if inst_params.contains_key(&OsdiInstanceParam::User(*param)) {
+            if inst_params.contains_key(&OsdiInstanceParam::User(*param))
+                || cgunit.oomr_exports.contains(param)
+            {
                 None
             } else {
                 Some((*param, lltype(&param.ty(db), cx)))
@@ -54,6 +58,7 @@ impl<'ll> OsdiModelData<'ll> {
             })
             .filter(|hidden| !cgunit.hidden_param_constants.contains_key(&hidden.param))
             .map(|hidden| (hidden.param, lltype(&hidden.param.ty(db), cx)))
+            .chain(cgunit.oomr_exports.iter().map(|&param| (param, lltype(&param.ty(db), cx))))
             .collect();
 
         let mut fields: Vec<_> = vec![param_given];
@@ -69,11 +74,53 @@ impl<'ll> OsdiModelData<'ll> {
             }
         }
 
+        let oomr_offset = fields.len() as u32;
+        let count = cgunit.oomr_imports.len() as u32;
+        let binding_ty =
+            (count != 0).then(|| cx.ty_struct("OsdiOomrBinding", &[cx.ty_ptr(), cx.ty_ptr()]));
+        if let Some(binding) = binding_ty {
+            fields.push(cx.ty_array(binding, count));
+        }
+        if !cgunit.oomr_exports.is_empty() {
+            fields.push(cx.ty_bool());
+        }
+
         let name = &cgunit.sym;
         let name = format!("osdi_model_data_{name}");
         let ty = cx.ty_struct(&name, &fields);
 
-        OsdiModelData { param_given, params, ty, hidden_params, global_samples }
+        OsdiModelData {
+            param_given,
+            params,
+            ty,
+            hidden_params,
+            global_samples,
+            oomr_offset,
+            binding_ty,
+        }
+    }
+
+    pub fn oomr_binding_loc(
+        &self,
+        cx: &CodegenCx<'_, 'll>,
+        model: &'ll Value,
+        slot: usize,
+    ) -> MemLoc<'ll> {
+        MemLoc {
+            ptr: model,
+            ptr_ty: self.ty,
+            ty: self.binding_ty.expect("binding requires an OOMR import"),
+            indices: Box::new([
+                cx.const_int(0),
+                cx.const_unsigned_int(self.oomr_offset),
+                cx.const_unsigned_int(slot as u32),
+            ]),
+        }
+    }
+
+    pub fn exports_ready(&self, cx: &CodegenCx<'_, 'll>, model: &'ll Value) -> MemLoc<'ll> {
+        // Only ordinary modules export; only paramsets import.
+        MemLoc::struct_gep(model, self.ty, cx.ty_bool(), self.oomr_offset, cx)
     }
 
     pub fn param_elem(&self, param: Parameter) -> Option<u32> {

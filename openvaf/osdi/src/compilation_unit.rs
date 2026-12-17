@@ -5,6 +5,7 @@ use ahash::AHashMap;
 use hir::{CompilationDB, Parameter};
 use hir_lower::fmt::{DisplayKind, FmtArg, FmtArgKind};
 use hir_lower::{CallBackKind, HiddenStateKey, HirInterner, RetFlag};
+use indexmap::IndexSet;
 use lasso::Rodeo;
 use llvm_sys::core::{
     LLVMAddIncoming, LLVMAppendBasicBlockInContext, LLVMBuildAdd, LLVMBuildArrayMalloc,
@@ -159,6 +160,10 @@ pub struct OsdiModule<'a> {
     /// Values carried from one evaluation to the next
     pub hidden_state: &'a [HiddenStateKey],
     pub hidden_param_constants: &'a AHashMap<Parameter, Const>,
+    /// References this descriptor reads, in binding slot order.
+    pub oomr_imports: IndexSet<Parameter>,
+    /// Declarations available to other descriptors, in export index order.
+    pub oomr_exports: IndexSet<Parameter>,
     /// Compiled as a compact model (without full Verilog-A semantics, `-s`)
     pub compact: bool,
     pub sym: String,
@@ -195,6 +200,23 @@ impl<'a> OsdiModule<'a> {
             compact,
             ..
         } = module;
+        let mut oomr_exports = IndexSet::default();
+        if let DeviceInfo::Module(supplier) = info {
+            if supplier.module.ports(db).is_empty() {
+                for (&param, meta) in &supplier.params {
+                    if !meta.is_instance
+                        && param.declaring_module(db) == Some(supplier.module)
+                        && param.is_local(db)
+                        && matches!(
+                            param.ty(db),
+                            hir::Type::Real | hir::Type::Integer | hir::Type::String
+                        )
+                    {
+                        oomr_exports.insert(param);
+                    }
+                }
+            }
+        }
         OsdiModule {
             sym,
             lim_table,
@@ -208,6 +230,12 @@ impl<'a> OsdiModule<'a> {
             node_collapse,
             hidden_state,
             hidden_param_constants,
+            oomr_imports: model_param_intern
+                .out_of_module
+                .union(&init.intern.out_of_module)
+                .copied()
+                .collect(),
+            oomr_exports,
             compact: *compact,
         }
     }

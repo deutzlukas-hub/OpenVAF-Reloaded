@@ -80,7 +80,7 @@ impl EvalOutput {
                     // Runtime parameters already have storage, so need no output slot.
                     if matches!(
                         kind,
-                        ParamKind::Param { .. }
+                        ParamKind::Param(_)
                             | ParamKind::ParamSysFun { .. }
                             | ParamKind::Temperature { .. }
                     ) {

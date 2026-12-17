@@ -1,6 +1,6 @@
 use core::ptr::NonNull;
 
-use hir_lower::{CallBackKind, HiddenStateKey, ParamInfoKind, ParamKind, PlaceKind};
+use hir_lower::{CallBackKind, HiddenStateKey, HirInterner, ParamInfoKind, ParamKind, PlaceKind};
 use llvm_sys::core::{
     LLVMAppendBasicBlockInContext, LLVMBuildBr, LLVMBuildCondBr, LLVMBuildRetVoid, LLVMConstNull,
     LLVMCreateBuilderInContext, LLVMDisposeBuilder, LLVMGetInsertBlock, LLVMGetLastInstruction,
@@ -92,6 +92,52 @@ pub(crate) fn hidden_param_bounds_message(paramset: &str, parameter: &str) -> St
 }
 
 impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
+    fn parameter_reader(
+        &self,
+        param: hir::Parameter,
+        model: &'ll LLVMValue,
+        builder: &mut Builder<'_, '_, 'll>,
+    ) -> CallbackFun<'ll> {
+        let cx = self.cx;
+        let slot = self.module.oomr_imports.get_index_of(&param).unwrap();
+        let binding = self.model_data.oomr_binding_loc(cx, model, slot);
+        let ty = param.ty(self.db);
+        let reader = match ty {
+            hir::Type::Real => "oomr_read_real",
+            hir::Type::Integer => "oomr_read_integer",
+            hir::Type::String => "oomr_read_string",
+            _ => unreachable!("unsupported OOMR type {ty:?}"),
+        };
+        let ty = crate::lltype(&ty, cx);
+        CallbackFun::Prebuilt(BuiltCallbackFun {
+            fun_ty: cx.ty_func(&[cx.ty_ptr(), ty], ty),
+            fun: cx.get_func_by_name(reader).unwrap(),
+            state: Box::new([unsafe { &*binding.to_ptr(builder.llbuilder) }]),
+            num_state: 0,
+        })
+    }
+
+    fn bind_oomr_exports(
+        &self,
+        intern: &HirInterner,
+        model: &'ll LLVMValue,
+        builder: &mut Builder<'_, '_, 'll>,
+    ) {
+        let cx = self.cx;
+        for &param in &self.module.oomr_exports {
+            if let Some(index) = intern.params.index(&ParamKind::Param(param)) {
+                builder.params[index] = self
+                    .model_data
+                    .hidden_param_loc(&self.inst_data, cx, param, model)
+                    .unwrap()
+                    .into();
+            }
+            if let Some(index) = intern.params.index(&ParamKind::ParamGiven { param }) {
+                builder.params[index] = cx.const_bool(false).into();
+            }
+        }
+    }
+
     fn mark_collapsed(&self) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
         let OsdiCompilationUnit { inst_data, cx, .. } = self;
         let fn_type = cx.ty_func(&[cx.ty_ptr(), cx.ty_int()], cx.ty_void());
@@ -171,6 +217,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         let simparam = unsafe { llvm_sys::core::LLVMGetParam(NonNull::from(llfunc).as_ptr(), 2) };
 
         builder.params = vec![BuilderVal::Undef; intern.params.len()].into();
+        self.bind_oomr_exports(intern, unsafe { &*model }, &mut builder);
 
         for (i, param) in model_data.params.keys().copied().enumerate() {
             let i = i as u32;
@@ -265,6 +312,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 &*simparam
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
+            if let CallBackKind::ReadParameter(param) = call {
+                builder.callbacks[call_id] =
+                    Some(self.parameter_reader(*param, unsafe { &*model }, &mut builder));
+            }
             if let CallBackKind::Random(kind) = call {
                 builder.callbacks[call_id] = Some(crate::random::setup_callback(
                     &builder,
@@ -274,7 +325,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 ));
             }
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
-                if self.module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
+                if self.module.oomr_exports.contains(param)
+                    || self.module.info.hidden_params().iter().any(|hidden| hidden.param == *param)
+                {
                     let message = hidden_param_bounds_message(
                         &self.module.info.name(self.db),
                         &param.name(self.db),
@@ -391,9 +444,24 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        // Exported localparams follow the ordinary initializer control flow.
+        // Their definitions may not dominate the error exits.
+        for &param in &self.module.oomr_exports {
+            let val = intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
+            let inst = func.dfg.value_def(val).unwrap_inst();
+            builder.select_bb_before_terminator(func.layout.inst_block(inst).unwrap());
+            unsafe {
+                let loc = model_data.hidden_param_loc(inst_data, cx, param, &*model).unwrap();
+                let ptr = &*loc.to_ptr(builder.llbuilder);
+                builder.store(ptr, builder.values[val].get(&builder));
+            }
+        }
         // store runtime hidden parameters after all initializers.
         builder.select_bb(exit_bb);
         for &param in model_data.hidden_params.keys() {
+            if self.module.oomr_exports.contains(&param) {
+                continue;
+            }
             let val = intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
             unsafe {
                 let val = builder.values[val].get(&builder);
@@ -403,6 +471,13 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        if !self.module.oomr_exports.is_empty() {
+            unsafe {
+                let ready = model_data.exports_ready(cx, &*model);
+                let ptr = &*ready.to_ptr(builder.llbuilder);
+                builder.store(ptr, cx.const_bool(true));
+            }
+        }
         unsafe { builder.ret_void() }
 
         llfunc
@@ -469,6 +544,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         unsafe { inst_data.store_consts(cx, instance, builder.llbuilder) };
 
         builder.params = vec![BuilderVal::Undef; intern.params.len()].into();
+        self.bind_oomr_exports(intern, model, &mut builder);
 
         let true_ = cx.const_bool(true);
         // Debug: true_ constant created
@@ -620,11 +696,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             });
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             let cb = match call {
+                CallBackKind::ReadParameter(param) => {
+                    self.parameter_reader(*param, model, &mut builder)
+                }
                 CallBackKind::Random(kind) => {
                     crate::random::setup_callback(&builder, *kind, unsafe { &*handle }, ret_flags)
                 }
                 CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) => {
-                    if module.info.hidden_params().iter().any(|hidden| hidden.param == *param) {
+                    if module.oomr_exports.contains(param)
+                        || module.info.hidden_params().iter().any(|hidden| hidden.param == *param)
+                    {
                         let message = hidden_param_bounds_message(
                             &module.info.name(self.db),
                             &param.name(self.db),
