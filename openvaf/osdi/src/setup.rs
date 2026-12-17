@@ -150,8 +150,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         let cx = &self.cx;
         let name = &format!("setup_model_{}", &self.module.sym);
 
-        let fun_ty =
-            cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_ptr(), cx.ty_ptr()], cx.ty_void());
+        let fun_ty = cx.ty_func(&[cx.ty_ptr(); 4], cx.ty_void());
         cx.declare_ext_fn(name, fun_ty)
     }
 
@@ -410,26 +409,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
     }
 
     pub fn setup_instance_prototype(&self) -> &'ll llvm_sys::LLVMValue {
-        let name = &format!("setup_instance_{}", &self.module.sym);
-        let cx = &self.cx;
-
-        let ty_void_ptr = cx.ty_ptr();
-
-        let simparam_ptr_ty = cx.ty_ptr();
-        let fun_ty = cx.ty_func(
-            &[
-                ty_void_ptr,
-                ty_void_ptr,
-                ty_void_ptr,
-                cx.ty_double(),
-                cx.ty_int(),
-                simparam_ptr_ty,
-                cx.ty_ptr(),
-            ],
-            cx.ty_void(),
-        );
-
-        cx.declare_ext_fn(name, fun_ty)
+        let cx = self.cx;
+        let name = format!("setup_instance_{}", self.module.sym);
+        let ptr = cx.ty_ptr();
+        let args = [ptr, ptr, ptr, cx.ty_double(), cx.ty_int(), ptr, ptr];
+        cx.declare_ext_fn(&name, cx.ty_func(&args, cx.ty_void()))
     }
 
     pub fn setup_instance(&mut self) -> &'ll llvm_sys::LLVMValue {
@@ -438,7 +422,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         // Debug: mark_collapsed output: (llfunc, fn_type)
         let llfunc = self.setup_instance_prototype();
         // Debug: setup_instance_prototype output: llfunc
-        let OsdiCompilationUnit { inst_data, model_data, tys, cx, module, .. } = self;
+        let OsdiCompilationUnit { inst_data, model_data, tys, cx, module, .. } = &*self;
 
         let func = &module.init.func;
         let intern = &module.init.intern;

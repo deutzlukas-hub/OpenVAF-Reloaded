@@ -100,5 +100,6 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed={}", src_file.display());
+    println!("cargo:rerun-if-changed={}", osdi_dir.join("header/osdi_oomr.h").display());
     println!("cargo:rerun-if-changed={}", osdi_dir.join("header/osdi_random.h").display());
 }

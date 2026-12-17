@@ -31,7 +31,20 @@ extern int strcmp(const char*, const char*);
 #include "header/osdi_0_5.h"
 #endif
 
+#include "header/osdi_oomr.h"
 #include "header/osdi_random.h"
+
+double oomr_read_real(const OsdiOomrBinding *binding, double fallback) {
+  return binding->get_real ? binding->get_real(binding->context) : fallback;
+}
+
+int32_t oomr_read_integer(const OsdiOomrBinding *binding, int32_t fallback) {
+  return binding->get_integer ? binding->get_integer(binding->context) : fallback;
+}
+
+const char *oomr_read_string(const OsdiOomrBinding *binding, const char *fallback) {
+  return binding->get_string ? binding->get_string(binding->context) : fallback;
+}
 
 char *concat(const char *s1, const char *s2) {
   const size_t len1 = strlen(s1);

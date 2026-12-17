@@ -125,17 +125,18 @@ impl osdi_0_5::OsdiAttributeValue {
     }
 }
 
+pub(crate) fn para_ty_flags(ty: &Type) -> u32 {
+    match ty.base_type() {
+        Type::Real => PARA_TY_REAL,
+        Type::Integer => PARA_TY_INT,
+        Type::String => PARA_TY_STR,
+        _ => unreachable!(),
+    }
+}
+
 impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
     pub fn param_opvar(&self) -> Vec<OsdiParamOpvar> {
         let OsdiCompilationUnit { inst_data, model_data, module, .. } = self;
-        fn para_ty_flags(ty: &Type) -> u32 {
-            match ty.base_type() {
-                Type::Real => PARA_TY_REAL,
-                Type::Integer => PARA_TY_INT,
-                Type::String => PARA_TY_STR,
-                _ => unreachable!(),
-            }
-        }
 
         let inst_params = inst_data.params.keys().map(|param| match param {
             OsdiInstanceParam::Builtin(builtin) => {
