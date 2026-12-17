@@ -2,8 +2,8 @@ use core::ptr::NonNull;
 
 use llvm_sys::core::{
     LLVMAddCase, LLVMAppendBasicBlockInContext, LLVMBuildAnd, LLVMBuildBr, LLVMBuildCondBr,
-    LLVMBuildICmp, LLVMBuildRet, LLVMBuildSelect, LLVMBuildSwitch, LLVMCreateBuilderInContext,
-    LLVMDisposeBuilder, LLVMGetParam, LLVMPositionBuilderAtEnd,
+    LLVMBuildICmp, LLVMBuildIsNull, LLVMBuildRet, LLVMBuildSelect, LLVMBuildSwitch,
+    LLVMCreateBuilderInContext, LLVMDisposeBuilder, LLVMGetParam, LLVMPositionBuilderAtEnd,
 };
 use llvm_sys::LLVMIntPredicate::LLVMIntNE;
 use mir_llvm::UNNAMED;
@@ -66,6 +66,75 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 NonNull::from(cx.const_unsigned_int(ACCESS_FLAG_INSTANCE)).as_ptr();
             let access_flag_set = NonNull::from(cx.const_unsigned_int(ACCESS_FLAG_SET)).as_ptr();
             let zero = NonNull::from(cx.const_unsigned_int(0)).as_ptr();
+
+            // Route OOMR IDs before the ordinary parameter/opvar switches.
+            // Reject the extension flag even on descriptors with no bindings.
+            let block = || {
+                LLVMAppendBasicBlockInContext(
+                    NonNull::from(cx.llcx).as_ptr(),
+                    NonNull::from(llfunc).as_ptr(),
+                    UNNAMED,
+                )
+            };
+            let ordinary = block();
+            let imports = self.module.oomr_imports.len();
+            let exports = self.module.oomr_exports.len();
+            debug_assert!(imports == 0 || exports == 0);
+            let count = (imports + exports) as u32;
+            let oomr = if count == 0 { err_exit } else { block() };
+            const ACCESS_FLAG_OOMR: u32 = 8;
+            const ACCESS_FLAG_BIND: u32 = 16;
+            const ACCESS_FLAG_OOMR_EXPORT: u32 = 32;
+            let bind = ACCESS_FLAG_OOMR | ACCESS_FLAG_BIND;
+            let masked = LLVMBuildAnd(
+                llbuilder,
+                flags,
+                NonNull::from(cx.const_unsigned_int(bind | ACCESS_FLAG_OOMR_EXPORT)).as_ptr(),
+                UNNAMED,
+            );
+            let requested = LLVMBuildICmp(llbuilder, LLVMIntNE, masked, zero, UNNAMED);
+            LLVMBuildCondBr(llbuilder, requested, oomr, ordinary);
+            if count != 0 {
+                LLVMPositionBuilderAtEnd(llbuilder, oomr);
+                let valid = block();
+                LLVMBuildCondBr(
+                    llbuilder,
+                    LLVMBuildIsNull(llbuilder, model, UNNAMED),
+                    err_exit,
+                    valid,
+                );
+                LLVMPositionBuilderAtEnd(llbuilder, valid);
+                let expected = if imports != 0 { bind } else { ACCESS_FLAG_OOMR_EXPORT };
+                let mut allowed = LLVMBuildICmp(
+                    llbuilder,
+                    llvm_sys::LLVMIntPredicate::LLVMIntEQ,
+                    flags,
+                    NonNull::from(cx.const_unsigned_int(expected)).as_ptr(),
+                    UNNAMED,
+                );
+                if exports != 0 {
+                    let ready = model_data.exports_ready(cx, &*model).read(&*llbuilder);
+                    allowed =
+                        LLVMBuildAnd(llbuilder, allowed, NonNull::from(ready).as_ptr(), UNNAMED);
+                }
+                let dispatch = block();
+                LLVMBuildCondBr(llbuilder, allowed, dispatch, err_exit);
+                LLVMPositionBuilderAtEnd(llbuilder, dispatch);
+                let switch = LLVMBuildSwitch(llbuilder, param_id, err_exit, count);
+                for id in 0..count {
+                    let case = block();
+                    LLVMAddCase(switch, NonNull::from(cx.const_unsigned_int(id)).as_ptr(), case);
+                    LLVMPositionBuilderAtEnd(llbuilder, case);
+                    let loc = if imports != 0 {
+                        model_data.oomr_binding_loc(cx, &*model, id as usize)
+                    } else {
+                        let param = self.module.oomr_exports[id as usize];
+                        model_data.hidden_param_loc(inst_data, cx, param, &*model).unwrap()
+                    };
+                    LLVMBuildRet(llbuilder, loc.to_ptr(llbuilder));
+                }
+            }
+            LLVMPositionBuilderAtEnd(llbuilder, ordinary);
 
             //
             // start building function body

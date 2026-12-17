@@ -45,6 +45,7 @@ fn hash(db: &CompilationDB, opts: &Opts) -> md5::Digest {
     }
 
     hash_builder.consume(env!("CARGO_PKG_VERSION"));
+    hash_builder.consume("osdi_oomr_scalar_reads");
     let lints = db.global_lint_overwrites(cu.root_file());
     if cfg!(debug_assertions) && !lints.is_empty() {
         assert_eq!(size_of::<Option<LintLevel>>(), size_of_val(&lints.raw[0]));

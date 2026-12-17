@@ -49,6 +49,7 @@ mod eval;
 mod load;
 mod ndatable;
 mod noise;
+mod oomr;
 mod random;
 mod setup;
 
@@ -318,7 +319,9 @@ pub fn compile<'a>(
             })
             .collect();
 
-        cx.export_array("OSDI_DESCRIPTORS", tys.osdi_descriptor, &descriptors, true, false);
+        let desc_array =
+            cx.export_array("OSDI_DESCRIPTORS", tys.osdi_descriptor, &descriptors, true, false);
+        oomr::export(&cx, &db, &osdi_modules, desc_array, tys.osdi_descriptor, target);
         cx.export_val(
             "OSDI_NUM_DESCRIPTORS",
             cx.ty_int(),
@@ -461,6 +464,9 @@ pub fn compile<'a>(
 impl OsdiModule<'_> {
     fn intern_names(&self, literals: &mut Rodeo, db: &CompilationDB) {
         literals.get_or_intern(&*self.info.name(db));
+        for &binding in &self.oomr_imports {
+            literals.get_or_intern(oomr::qualified_name(db, binding));
+        }
         self.intern_node_strs(literals, db);
         literals.get_or_intern_static("Multiplier (Verilog-A $mfactor)");
         literals.get_or_intern_static("deg");
