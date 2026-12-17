@@ -1455,6 +1455,8 @@ harness! {
         Test::new("normal_setup_modes", &normal_setup_modes),
         Test::new("normal_nominal_without_callback", &normal_nominal_without_callback),
         Test::new("normal_paramset_setup", &normal_paramset_setup),
+        Test::new("oomr_default", &oomr_default),
+        Test::new("oomr_setup", &oomr_setup),
         Test::new("normal_initializer_guards", &normal_initializer_guards),
         Test::new("missing_random_callback", &missing_random_callback),
         Test::new("instance_dependent_model_bounds", &instance_dependent_model_bounds),
@@ -1704,6 +1706,357 @@ fn normal_nominal_without_callback() -> Result<()> {
         assert_eq!(result.is_err(), given == "none");
     }
     std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+fn oomr_default() -> Result<()> {
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+        .join(format!("openvaf-oomr-default-{}", stdx::unique_suffix()));
+    std::fs::create_dir(&dir)?;
+    let input = dir.join("paramset.va");
+    std::fs::write(
+        &input,
+        r#"
+        `include "disciplines.vams"
+        module base(inout p, inout n);
+            electrical p, n;
+            parameter real x = 1.0;
+            parameter real y = x + 1.0;
+            analog I(p,n) <+ V(p,n)*y;
+        endmodule
+        module corner_res;
+            localparam integer unit_scale = 1;
+            localparam integer scale = unit_scale * 2;
+            localparam real rsh_rsil = scale * 3.5;
+        endmodule
+        paramset ps base;
+            parameter real R = 2.0;
+            .x = R * corner_res.rsh_rsil;
+        endparamset"#,
+    )?;
+    for compact in [false, true] {
+        let descs = compile_and_load_modules(&input, compact);
+        let desc = descs.iter().find(|desc| unsafe { load::osdi_str(desc.name) } == "ps").unwrap();
+        let params: Vec<_> =
+            desc.params().iter().map(|param| unsafe { load::osdi_str(*param.name) }).collect();
+        assert_eq!(params, ["$mfactor", "R"]);
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("p", 1.0);
+        sim.set_voltage("n", 0.0);
+        instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+        instance.load_dae(&model, &mut sim);
+        assert_eq!(sim.read_residual("p").0, 15.0);
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+fn oomr_setup() -> Result<()> {
+    use std::ffi::{c_char, CStr};
+    use std::ptr::null_mut;
+
+    use load::OsdiModel;
+    const ACCESS_FLAG_OOMR: u32 = 8;
+
+    #[repr(C)]
+    struct OsdiOomrParam {
+        name: *const c_char,
+        ty: u32,
+    }
+
+    #[repr(C)]
+    struct OsdiOomr {
+        num_refs: u32,
+        refs: *const OsdiOomrParam,
+        num_exports: u32,
+        exports: *const OsdiOomrParam,
+    }
+    const BIND: u32 = 16;
+    const EXPORT: u32 = 32;
+    #[repr(C)]
+    struct Binding<T = f64> {
+        context: *mut std::ffi::c_void,
+        getter: unsafe extern "C" fn(*mut std::ffi::c_void) -> T,
+    }
+    struct Source {
+        value: std::cell::Cell<f64>,
+        calls: std::cell::Cell<usize>,
+    }
+    unsafe extern "C" fn get_real(context: *mut std::ffi::c_void) -> f64 {
+        let source = &*context.cast::<Source>();
+        source.calls.set(source.calls.get() + 1);
+        source.value.get()
+    }
+    unsafe extern "C" fn get_integer(_: *mut std::ffi::c_void) -> i32 {
+        -3
+    }
+    unsafe extern "C" fn get_string(_: *mut std::ffi::c_void) -> *const c_char {
+        c"".as_ptr()
+    }
+
+    for compact in [false, true] {
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf-oomr-setup-{}", stdx::unique_suffix()));
+        std::fs::create_dir(&dir)?;
+        let input = dir.join("paramset.va");
+        std::fs::write(
+            &input,
+            r#"
+            `include "disciplines.vams"
+            module base(inout p, inout n);
+                electrical p, n;
+                parameter real x = 1.0;
+                parameter real y = x + 1.0;
+                parameter real z = 0.0;
+                analog I(p,n) <+ V(p,n)*(y + z);
+            endmodule
+            module corner;
+                localparam real scale = 2.5;
+                localparam real a = scale * 2;
+                localparam real b = 7.0;
+                localparam integer count = 2;
+                localparam string mode = "typ";
+            endmodule
+            module typed_base(inout p, inout n);
+                electrical p, n;
+                parameter integer count = 0;
+                parameter string mode = "base";
+                analog I(p,n) <+ V(p,n)*(1 + count + (mode == "typ" ? 10 : 20));
+            endmodule
+            paramset typed typed_base;
+                (* type="instance" *) parameter integer offset = 0;
+                .count = corner.count + offset;
+                .mode = corner.mode;
+            endparamset
+            paramset ps base;
+                (* type="instance" *) parameter real R = 2.0;
+                .x = 3.0 * corner.b + corner.a;
+                .z = R > 0.0 ? R * corner.a : 0.0;
+            endparamset
+            paramset ps base;
+                (* type="instance" *) parameter real S = 1.0;
+                .x = S * corner.b;
+            endparamset
+            paramset plain base;
+                .x = 2.0;
+            endparamset"#,
+        )?;
+        let path = compile_modules(&input, compact);
+        let lib = unsafe { libloading::Library::new(path.as_str())? };
+        let lookup = unsafe {
+            lib.get::<unsafe extern "C" fn(*const OsdiDescriptor) -> *const OsdiOomr>(
+                b"osdi_oomr\0",
+            )?
+        };
+        let descs = unsafe { load_osdi_lib(&path)? };
+        let mut consumer = None;
+        for desc in descs {
+            let params: Vec<_> =
+                desc.params().iter().map(|param| unsafe { load::osdi_str(*param.name) }).collect();
+            let extension = unsafe { lookup(desc).as_ref() };
+            match (unsafe { load::osdi_str(desc.name) }, params.as_slice()) {
+                ("typed", _) => {
+                    let ext = extension.unwrap();
+                    assert_eq!(ext.num_refs, 2);
+                    let model = desc.new_model();
+                    let run = || -> Result<f64> {
+                        model.process_params()?;
+                        let mut instance = model.new_instance();
+                        let mut sim =
+                            instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                        sim.set_voltage("p", 1.0);
+                        sim.set_voltage("n", 0.0);
+                        instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+                        instance.load_dae(&model, &mut sim);
+                        Ok(sim.read_residual("p").0)
+                    };
+                    assert_eq!(run()?, 13.0);
+                    for i in 0..ext.num_refs {
+                        let entry = unsafe { &*ext.refs.add(i as usize) };
+                        let slot = desc.access(null_mut(), model.data, i, ACCESS_FLAG_OOMR | BIND);
+                        assert!(!slot.is_null());
+                        unsafe {
+                            match (CStr::from_ptr(entry.name).to_bytes(), entry.ty) {
+                                (b"corner.count", load::PARA_TY_INT) => slot
+                                    .cast::<Binding<i32>>()
+                                    .write(Binding { context: null_mut(), getter: get_integer }),
+                                (b"corner.mode", load::PARA_TY_STR) => slot
+                                    .cast::<Binding<*const c_char>>()
+                                    .write(Binding { context: null_mut(), getter: get_string }),
+                                other => panic!("unexpected typed reference: {other:?}"),
+                            }
+                        }
+                    }
+                    assert_eq!(run()?, 18.0);
+                }
+                ("ps", ["$mfactor", "R"]) => consumer = Some((desc, extension.unwrap())),
+                ("ps", ["$mfactor", "S"]) => {
+                    let extension = extension.unwrap();
+                    assert_eq!(extension.num_refs, 1);
+                    assert_eq!(
+                        unsafe { CStr::from_ptr((*extension.refs).name) }.to_bytes(),
+                        b"corner.b"
+                    );
+                    // This binding is used exclusively by an instance-side assignment.
+                    let model = desc.new_model();
+                    let source = Source { value: 3.0.into(), calls: 0.into() };
+                    let slot = desc
+                        .access(null_mut(), model.data, 0, ACCESS_FLAG_OOMR | BIND)
+                        .cast::<Binding>();
+                    assert!(!slot.is_null());
+                    unsafe {
+                        slot.write(Binding {
+                            context: std::ptr::from_ref(&source).cast_mut().cast(),
+                            getter: get_real,
+                        });
+                    }
+                    model.process_params()?;
+                    assert_eq!(source.calls.get(), 0);
+                    let mut instance = model.new_instance();
+                    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                    assert_eq!(source.calls.get(), 1);
+                    instance.eval(&model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+                    assert_eq!(source.calls.get(), 1);
+                    assert!(desc.access(null_mut(), model.data, 0, ACCESS_FLAG_OOMR).is_null());
+                }
+                ("corner", _) => {
+                    let ext = extension.unwrap();
+                    assert_eq!(ext.num_exports, 5);
+                    assert_eq!(ext.num_refs, 0);
+                    assert!(!params.contains(&"a"));
+                    let exports = unsafe { std::slice::from_raw_parts(ext.exports, 5) };
+                    let id = exports
+                        .iter()
+                        .position(|p| unsafe { CStr::from_ptr(p.name) }.to_bytes() == b"a")
+                        .unwrap() as u32;
+                    let model = desc.new_model();
+                    let read = || desc.access(null_mut(), model.data, id, EXPORT).cast::<f64>();
+                    assert!(read().is_null());
+                    assert!(desc
+                        .access(null_mut(), model.data, id, EXPORT | load::ACCESS_FLAG_SET)
+                        .is_null());
+                    model.process_params()?;
+                    assert_eq!(unsafe { read().as_ref() }, Some(&5.0));
+                    for (i, entry) in exports.iter().enumerate() {
+                        let ptr = desc.access(null_mut(), model.data, i as u32, EXPORT);
+                        assert!(!ptr.is_null());
+                        unsafe {
+                            match CStr::from_ptr(entry.name).to_bytes() {
+                                b"count" => assert_eq!(
+                                    (entry.ty, *ptr.cast::<i32>()),
+                                    (load::PARA_TY_INT, 2)
+                                ),
+                                b"mode" => {
+                                    assert_eq!(entry.ty, load::PARA_TY_STR);
+                                    assert_eq!(
+                                        CStr::from_ptr(*ptr.cast::<*const c_char>()),
+                                        c"typ"
+                                    );
+                                }
+                                _ => assert_eq!(entry.ty, load::PARA_TY_REAL),
+                            }
+                        }
+                    }
+                    assert!(desc.access(null_mut(), model.data, 5, EXPORT).is_null());
+                }
+                ("ps", _) => panic!("unexpected parameters: {params:?}"),
+                _ => assert!(extension.is_none()),
+            }
+        }
+        assert_eq!(
+            descs.iter().filter(|desc| unsafe { load::osdi_str(desc.name) } == "ps").count(),
+            2
+        );
+        let (desc, extension) = consumer.unwrap();
+        assert_eq!(extension.num_refs, 2);
+        let refs = unsafe { std::slice::from_raw_parts(extension.refs, 2) };
+        let mut a = None;
+        let mut b = None;
+        for (i, reference) in refs.iter().enumerate().rev() {
+            assert_eq!(reference.ty, load::PARA_TY_REAL);
+            match unsafe { CStr::from_ptr(reference.name) }.to_bytes() {
+                b"corner.a" => a = Some(i),
+                b"corner.b" => b = Some(i),
+                name => panic!("unexpected dependency: {name:?}"),
+            }
+        }
+        let (a, b) = (a.unwrap() as u32, b.unwrap() as u32);
+        let access = |model: &OsdiModel, id, flags| {
+            desc.access(null_mut(), model.data, id, ACCESS_FLAG_OOMR | flags).cast::<Binding>()
+        };
+        let bind = |model: &OsdiModel, id, source: &Source| {
+            let ptr = access(model, id, BIND);
+            assert!(!ptr.is_null());
+            unsafe {
+                ptr.write(Binding {
+                    context: std::ptr::from_ref(source).cast_mut().cast(),
+                    getter: get_real,
+                })
+            };
+        };
+
+        let first = Source { value: 0.0.into(), calls: 0.into() };
+        let second = Source { value: 3.0.into(), calls: 0.into() };
+        let model = desc.new_model();
+        assert!(desc.access(null_mut(), null_mut(), a, ACCESS_FLAG_OOMR | BIND).is_null());
+        assert!(access(&model, extension.num_refs, BIND).is_null());
+        assert!(access(&model, a, BIND | load::ACCESS_FLAG_INSTANCE).is_null());
+        assert!(access(&model, a, load::ACCESS_FLAG_SET).is_null());
+        model.process_params()?;
+        let residual = |model: &OsdiModel, instance_r: Option<f64>| -> Result<f64> {
+            let mut instance = model.new_instance();
+            if let Some(value) = instance_r {
+                let id = desc
+                    .params()
+                    .iter()
+                    .position(|p| unsafe { load::osdi_str(*p.name) } == "R")
+                    .unwrap();
+                let ptr = desc.access(
+                    instance.data,
+                    model.data,
+                    id as u32,
+                    load::ACCESS_FLAG_SET | load::ACCESS_FLAG_INSTANCE,
+                );
+                unsafe { ptr.cast::<f64>().write(value) };
+            }
+            let mut sim = instance.mock_simulation(model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("p", 1.0);
+            sim.set_voltage("n", 0.0);
+            instance.eval(model, &mut sim, EvalFlags::CALC_RESIST_RESIDUAL);
+            instance.load_dae(model, &mut sim);
+            Ok(sim.read_residual("p").0)
+        };
+        assert_eq!(residual(&model, None)?, 37.0);
+
+        bind(&model, a, &first);
+        model.process_params()?;
+        assert_eq!(first.calls.get(), 1);
+        let other_model = desc.new_model();
+        bind(&other_model, b, &second);
+        other_model.process_params()?;
+        assert_eq!(residual(&other_model, None)?, 25.0);
+        assert_eq!(residual(&other_model, Some(4.0))?, 35.0);
+        assert_eq!(residual(&model, None)?, 22.0);
+        assert_eq!(first.calls.get(), 2);
+
+        model.process_params()?;
+        assert_eq!(residual(&model, None)?, 22.0);
+        assert_eq!(first.calls.get(), 4);
+        assert_eq!(second.calls.get(), 1);
+        first.value.set(4.0);
+        assert_eq!(residual(&model, Some(0.0))?, 22.0);
+        assert_eq!(first.calls.get(), 4, "untaken branch must skip the getter");
+        // Only the instance expression sees the new value until model setup runs again.
+        assert_eq!(residual(&model, None)?, 30.0);
+        assert_eq!(first.calls.get(), 5);
+        model.process_params()?;
+        assert_eq!(residual(&model, None)?, 34.0);
+        assert_eq!(first.calls.get(), 7);
+        std::fs::remove_dir_all(dir)?;
+    }
     Ok(())
 }
 
