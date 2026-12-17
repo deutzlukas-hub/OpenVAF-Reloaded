@@ -573,6 +573,15 @@ pub struct Parameter {
 }
 
 impl Parameter {
+    /// The module declaring this parameter directly, if any.
+    pub fn declaring_module(self, db: &CompilationDB) -> Option<Module> {
+        let scope = self.id.lookup(db).scope;
+        match scope.def_map(db)[scope.local_scope].origin {
+            hir_def::nameres::ScopeOrigin::Module(id) => Some(Module { id }),
+            _ => None,
+        }
+    }
+
     pub fn name(self, db: &CompilationDB) -> String {
         db.param_data(self.id).name.to_string()
     }

@@ -350,6 +350,20 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         "help: indirect branch assignment requires a constraint of the form `<access> == <expr>`".to_owned()
                     ])
             }
+            InferenceDiagnostic::InvalidOomrParam { expr } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                Report::error()
+                    .with_message("unsupported out-of-module parameter reference")
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "expected a real, integer or string module localparam with a static default, read as `instance.member` in a paramset module-parameter assignment".to_owned(),
+                    }])
+            }
             InferenceDiagnostic::InvalidBusReference { expr } => {
                 let src = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),

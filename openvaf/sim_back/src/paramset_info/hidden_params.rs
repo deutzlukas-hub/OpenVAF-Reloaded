@@ -132,7 +132,10 @@ impl HiddenParamDependencies {
         match body.get_expr(expr) {
             Expr::Read(reference) => {
                 if let Ref::Parameter(param) = reference {
-                    self.params.push(param);
+                    // The simulator installs bindings before either setup phase.
+                    if !body.out_of_module(expr) {
+                        self.params.push(param);
+                    }
                 } else {
                     self.requires_instance_setup = true;
                 }

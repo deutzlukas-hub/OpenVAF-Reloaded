@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use hir_def::db::HirDefDB;
 pub use hir_def::expr::{Event, GlobalEvent};
+use hir_def::nameres::ScopeDefItem;
 use hir_def::DefWithBodyId;
 pub use hir_def::{/*expr::CaseCond,*/ BuiltIn, Case, ExprId, Literal, ParamSysFun, StmtId, Type,};
 use hir_ty::db::HirTyDB;
@@ -92,6 +93,11 @@ impl<'a> BodyRef<'a> {
         }
     }
 
+    /// Whether this expression is itself a reference across a module boundary.
+    pub fn out_of_module(&self, expr: ExprId) -> bool {
+        self.infere.out_of_module.contains_key(&expr)
+    }
+
     fn resolve_path(&self, expr: ExprId) -> Ref {
         match self.infere.expr_types[expr] {
             Ty::Var(_, id) => Ref::Variable(Variable { id }),
@@ -103,6 +109,9 @@ impl<'a> BodyRef<'a> {
             Ty::NatureAttr(_, id) => Ref::NatureAttr(NatureAttribute { id }),
 
             ref it => {
+                if let Some(&ScopeDefItem::ParamId(id)) = self.infere.out_of_module.get(&expr) {
+                    return Ref::Parameter(Parameter { id });
+                }
                 if let Some(&inference::ResolvedFun::Param(param)) =
                     self.infere.resolved_calls.get(&expr)
                 {

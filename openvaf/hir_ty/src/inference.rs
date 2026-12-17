@@ -8,10 +8,11 @@ use hir_def::body::Body;
 use hir_def::db::HirDefDB;
 use hir_def::expr::{CaseCond, Event, Literal};
 use hir_def::nameres::diagnostics::PathResolveError;
-use hir_def::nameres::{NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind};
+use hir_def::nameres::{NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind, ScopeOrigin};
 use hir_def::{
     BranchId, BuiltIn, BusDecl, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId,
-    LocalFunctionArgId, Lookup, NatureId, NodeId, ParamSysFun, Path, Stmt, StmtId, Type, VarId,
+    LocalFunctionArgId, Lookup, NatureId, NodeId, ParamId, ParamSysFun, Path, Stmt, StmtId, Type,
+    VarId,
 };
 use stdx::impl_from;
 use stdx::iter::zip;
@@ -78,6 +79,8 @@ impl AssignDst {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InferenceResult {
     pub expr_types: ArenaMap<Expr, Ty>,
+    /// References that are out-of-module mapped to their resolved declarations.
+    pub out_of_module: AHashMap<ExprId, ScopeDefItem>,
     pub resolved_calls: AHashMap<ExprId, ResolvedFun>,
     pub resolved_signatures: AHashMap<ExprId, Signature>,
     pub assignment_destination: AHashMap<StmtId, AssignDst>,
@@ -469,7 +472,7 @@ impl Ctx<'_> {
                     ScopeDefItem::DisciplineId(discipline) => Ty::Discipline(discipline),
                     ScopeDefItem::NodeId(node) => Ty::Node(node),
                     ScopeDefItem::VarId(var) => Ty::Var(self.db.var_data(var).ty.clone(), var),
-                    ScopeDefItem::ParamId(param) => Ty::Param(self.db.param_ty(param), param),
+                    ScopeDefItem::ParamId(param) => self.parameter_read(expr, path, param),
                     ScopeDefItem::AliasParamId(param) => match self.db.resolve_alias(param)? {
                         Alias::Cycel => return None,
                         Alias::Param(param) => Ty::Param(self.db.param_ty(param), param),
@@ -1491,6 +1494,60 @@ impl Ctx<'_> {
         res
     }
 
+    fn parameter_read(&mut self, expr: ExprId, path: &Path, param: ParamId) -> Ty {
+        let ty = self.db.param_ty(param);
+        let ordinary = Ty::Param(ty.clone(), param);
+        let DefWithBodyId::ParamsetAssignId(assignment) = self.owner else { return ordinary };
+        let db = self.db.upcast();
+        let paramset = assignment.lookup(db).paramset.lookup(db);
+        let scope = param.lookup(db).scope;
+        if scope == paramset.scope || !self.db.param_data(param).is_local {
+            return ordinary;
+        }
+
+        let origin = scope.def_map(db)[scope.local_scope].origin;
+        if let ScopeOrigin::Module(module) = origin {
+            // Base parameters already have local storage. The paramset interface check
+            // diagnoses direct reads of them, including qualified localparam reads.
+            if self.db.module_data(module).name
+                == self.db.item_tree(paramset.scope.root_file)[paramset.id].base
+            {
+                return ordinary;
+            }
+        }
+
+        let result = (|| {
+            let [instance, member] = &path.segments[..] else { return None };
+            if path.is_root_path || !matches!(ty, Type::Real | Type::Integer | Type::String) {
+                return None;
+            }
+            let ScopeOrigin::Module(module) = origin else {
+                return None;
+            };
+            let target = resolve_paramset_assignment_target(self.db, assignment)?;
+            let target = match target {
+                ScopeDefItem::ParamId(target) => target,
+                ScopeDefItem::AliasParamId(alias) => match self.db.resolve_alias(alias)? {
+                    Alias::Param(target) => target,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            (self.db.module_data(module).name == *instance
+                && self.db.param_data(param).name == *member
+                && !self.db.param_data(target).is_local
+                && crate::oomr::has_static_default(self.db, param))
+            .then_some(())
+        })();
+        if result.is_some() {
+            self.result.out_of_module.insert(expr, ScopeDefItem::ParamId(param));
+            Ty::Val(ty)
+        } else {
+            self.result.diagnostics.push(InferenceDiagnostic::InvalidOomrParam { expr });
+            Ty::Val(Type::Err)
+        }
+    }
+
     fn resolve_path(&mut self, stmt: StmtId, expr: ExprId, path: &Path) -> Option<ScopeDefItem> {
         let resolved_path = match self.body.stmt_scopes[stmt].resolve_path(self.db.upcast(), path) {
             Ok(resolved_path) => resolved_path,
@@ -1636,6 +1693,9 @@ impl Ctx<'_> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InferenceDiagnostic {
+    InvalidOomrParam {
+        expr: ExprId,
+    },
     InvalidAssignDst {
         e: ExprId,
         maybe_different_operand: Option<ast::AssignOp>,
