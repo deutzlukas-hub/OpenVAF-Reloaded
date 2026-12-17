@@ -208,6 +208,10 @@ pub struct BlockLoc {
 }
 
 impl BlockLoc {
+    pub fn parent_scope(self) -> ScopeId {
+        self.parent
+    }
+
     pub fn name(self, db: &dyn HirDefDB) -> Name {
         let tree = db.item_tree(self.parent.root_file);
         tree.block_scope(self.ast)

@@ -336,6 +336,21 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         "help: the RHS may only refer to parameters and localparams declared by the current paramset".to_owned(),
                     ])
             }
+            BodyValidationDiagnostic::ForeignParamDeclarationRead { expr } => {
+                // VAMS-2023 §6.7.1 forbids out-of-module references in parameter
+                // defaults and bounds. The §6.4.1 exception for foreign localparams
+                // applies to paramset assignments only.
+                let FileSpan { range, file } = self.expr_src(expr);
+                Report::error()
+                    .with_message("out-of-module reference in a parameter declaration")
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "parameter defaults and bounds cannot read another module"
+                            .to_owned(),
+                    }])
+            }
             BodyValidationDiagnostic::IllegalParamAccess { def, expr, param } => {
                 let FileSpan { range, file } = self.expr_src(expr);
                 let (def_name, def_src) = self.lookup(def);

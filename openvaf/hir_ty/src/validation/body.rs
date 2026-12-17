@@ -89,6 +89,9 @@ pub enum BodyValidationDiagnostic {
         expr: ExprId,
         param: ParamId,
     },
+    ForeignParamDeclarationRead {
+        expr: ExprId,
+    },
 
     IllegalParamsetParamAccess {
         assignment: ParamsetAssignId,
@@ -718,8 +721,6 @@ impl ExprValidator<'_, '_> {
                         if let DefWithBodyId::ParamsetAssignId(assignment) = self.parent.owner {
                             let db = self.parent.db.upcast();
                             let paramset = assignment.lookup(db).paramset;
-                            // TODO: Revisit this interface-only rule when cross-module
-                            // localparam references are supported in setup expressions.
                             // Inference has already resolved aliases to canonical parameters.
                             if param.lookup(db).scope != paramset.lookup(db).scope {
                                 self.report(BodyValidationDiagnostic::IllegalParamsetParamAccess {
@@ -730,7 +731,13 @@ impl ExprValidator<'_, '_> {
                             }
                         }
                         if let DefWithBodyId::ParamId(def) = self.parent.owner {
-                            if def.lookup(self.parent.db.upcast()).id
+                            if crate::oomr::declaration_container(self.parent.db, def)
+                                != crate::oomr::declaration_container(self.parent.db, param)
+                            {
+                                self.report(
+                                    BodyValidationDiagnostic::ForeignParamDeclarationRead { expr },
+                                );
+                            } else if def.lookup(self.parent.db.upcast()).id
                                 < param.lookup(self.parent.db.upcast()).id
                             {
                                 self.report(BodyValidationDiagnostic::IllegalParamAccess {
